@@ -1,3 +1,5 @@
+mod analyze;
+
 use clap::{Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,6 +28,13 @@ struct AdjustArgs {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Analyze a clip and suggest edits
+    Analyze {
+        input: PathBuf,
+        /// Also write the full report as JSON to this file
+        #[arg(long)]
+        json: Option<PathBuf>,
+    },
     /// List LUTs (.cube, .3dl) in a folder
     Luts {
         #[arg(default_value = "luts")]
@@ -330,6 +339,17 @@ fn run() -> Result<(), String> {
             }
             for p in luts {
                 println!("{}", p.file_stem().and_then(|s| s.to_str()).unwrap_or("?"));
+            }
+            Ok(())
+        }
+        Cmd::Analyze { input, json } => {
+            let report = analyze::analyze(&input)?;
+            analyze::print_summary(&report);
+            if let Some(p) = json {
+                let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+                std::fs::write(&p, text)
+                    .map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+                println!("\nfull report: {}", p.display());
             }
             Ok(())
         }

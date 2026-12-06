@@ -12,3 +12,13 @@ lumacut grade in.mp4 out.mp4 --lut Vivid --contrast 1.1 --crf 20
 Adjustments (all commands): `--brightness -1..1`, `--contrast 0..2`, `--saturation 0..3`,
 `--gamma 0.1..10`, `--temperature <K>`, `--strength 0..100` (LUT mix in percent; below 100 needs a 3D `.cube`).
 LUT files in `luts/` are git-ignored (your own content).
+
+## Analyze
+
+```
+lumacut analyze clip.mp4 --json report.json
+```
+
+Reports exposure, loudness and peak, silences, shot changes and the most energetic
+stretch, then suggests edits. Suggestions marked `[ready]` come with a lumacut command;
+`[advice]` ones (trim, normalize, cut) are not applicable by lumacut yet.
