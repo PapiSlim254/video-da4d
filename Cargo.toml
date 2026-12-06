@@ -1,0 +1,11 @@
+[package]
+name = "lumacut"
+version = "0.1.0"
+edition = "2021"
+description = "Free local video editor: footage adjustments and LUTs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
