@@ -1,4 +1,5 @@
 mod analyze;
+mod edit;
 
 use clap::{Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,43 @@ enum Cmd {
         /// Also write the full report as JSON to this file
         #[arg(long)]
         json: Option<PathBuf>,
+    },
+    /// Keep only the part between --start and --end
+    Trim {
+        input: PathBuf,
+        output: PathBuf,
+        /// Seconds; default 0
+        #[arg(long, default_value_t = 0.0)]
+        start: f64,
+        /// Seconds; default end of clip
+        #[arg(long)]
+        end: Option<f64>,
+        #[arg(long, default_value_t = 18)]
+        crf: u8,
+    },
+    /// Remove time ranges (repeat --remove), or all silences with --silences
+    Cut {
+        input: PathBuf,
+        output: PathBuf,
+        /// Range to remove in seconds, like 1.5-4
+        #[arg(long)]
+        remove: Vec<String>,
+        /// Also remove every silence found by analysis
+        #[arg(long)]
+        silences: bool,
+        /// Shortest silence to remove, in seconds
+        #[arg(long, default_value_t = 0.8)]
+        min_silence: f64,
+        #[arg(long, default_value_t = 18)]
+        crf: u8,
+    },
+    /// Join clips in order: join a.mp4 b.mp4 out.mp4
+    Join {
+        /// Two or more clips, then the output file
+        #[arg(required = true, num_args = 3..)]
+        paths: Vec<PathBuf>,
+        #[arg(long, default_value_t = 18)]
+        crf: u8,
     },
     /// List LUTs (.cube, .3dl) in a folder
     Luts {
@@ -341,6 +379,45 @@ fn run() -> Result<(), String> {
                 println!("{}", p.file_stem().and_then(|s| s.to_str()).unwrap_or("?"));
             }
             Ok(())
+        }
+        Cmd::Trim {
+            input,
+            output,
+            start,
+            end,
+            crf,
+        } => {
+            let dur = edit::duration_of(&input)?;
+            let end = end.unwrap_or(dur).min(dur);
+            if !(start >= 0.0 && end > start) {
+                return Err(format!("need 0 <= --start < --end <= {dur:.2}"));
+            }
+            edit::render_keep(&input, &output, &[analyze::Span { start, end }], crf)
+        }
+        Cmd::Cut {
+            input,
+            output,
+            remove,
+            silences,
+            min_silence,
+            crf,
+        } => {
+            let mut spans: Vec<analyze::Span> = remove
+                .iter()
+                .map(|s| edit::parse_span(s))
+                .collect::<Result<_, _>>()?;
+            if silences {
+                spans.extend(edit::silence_spans(&input, min_silence)?);
+            }
+            if spans.is_empty() {
+                return Err("nothing to remove: give --remove A-B and/or --silences".into());
+            }
+            let keep = edit::keep_ranges(edit::duration_of(&input)?, &spans);
+            edit::render_keep(&input, &output, &keep, crf)
+        }
+        Cmd::Join { mut paths, crf } => {
+            let output = paths.pop().ok_or("missing output file")?;
+            edit::join(&paths, &output, crf)
         }
         Cmd::Analyze { input, json } => {
             let report = analyze::analyze(&input)?;

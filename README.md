@@ -22,3 +22,11 @@ lumacut analyze clip.mp4 --json report.json
 Reports exposure, loudness and peak, silences, shot changes and the most energetic
 stretch, then suggests edits. Suggestions marked `[ready]` come with a lumacut command;
 `[advice]` ones (trim, normalize, cut) are not applicable by lumacut yet.
+
+## Cut
+
+```
+lumacut trim in.mp4 out.mp4 --start 1 --end 6
+lumacut cut in.mp4 out.mp4 --remove 0-3 --remove 5.5-6     # or --silences
+lumacut join a.mp4 b.mp4 out.mp4                           # matches the first clip's size and fps
+```

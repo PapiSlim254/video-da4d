@@ -226,7 +226,7 @@ fn capture(args: &[&str], input: &Path) -> Result<(String, String), String> {
     ))
 }
 
-fn probe(input: &Path) -> Result<(f64, Option<VideoInfo>, bool), String> {
+pub fn probe(input: &Path) -> Result<(f64, Option<VideoInfo>, bool), String> {
     let out = Command::new("ffprobe")
         .args([
             "-v",
@@ -488,7 +488,10 @@ fn suggest(r: &Report, scores: &[f64], input: &Path) -> Vec<Suggestion> {
                     i + len
                 ),
                 Some((i as f64, (i + len) as f64)),
-                None,
+                Some(format!(
+                    "lumacut trim {name} out.mp4 --start {i} --end {}",
+                    i + len
+                )),
             );
         }
     }
