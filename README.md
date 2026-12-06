@@ -3,10 +3,12 @@
 Free, local video editor. First features: footage adjustments and LUTs.
 
 ```
-lumacut luts [DIR]                      # list LUTs in DIR (default ./luts)
-lumacut grade in.mp4 out.mp4 --lut warm --contrast 1.2 --saturation 1.3
+lumacut luts [DIR]                          # list LUTs in DIR (default ./luts)
+lumacut sheet in.mp4 sheet.png --at 5       # original + every LUT on one frame
+lumacut preview in.mp4 p.png --at 5 --lut Vivid
+lumacut grade in.mp4 out.mp4 --lut Vivid --contrast 1.1 --crf 20
 ```
 
-Options: `--brightness -1..1`, `--contrast 0..2`, `--saturation 0..3`, `--gamma 0.1..10`,
-`--temperature <K>`, `--lut <name|path>`, `--lut-dir <dir>`, `--dry-run`.
-Supports `.cube` and `.3dl` LUTs. Requires `ffmpeg` on PATH.
+Adjustments (all commands): `--brightness -1..1`, `--contrast 0..2`, `--saturation 0..3`,
+`--gamma 0.1..10`, `--temperature <K>`. `.cube` and `.3dl` LUTs. Requires `ffmpeg` on PATH.
+LUT files in `luts/` are git-ignored (your own content).

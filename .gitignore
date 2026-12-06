@@ -1,4 +1,8 @@
 /target
 *.mp4
 *.mov
+*.png
 out/
+# LUTs are user content; keep them local
+luts/*.cube
+luts/*.3dl
