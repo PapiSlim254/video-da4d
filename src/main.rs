@@ -74,6 +74,9 @@ enum Cmd {
         width: u32,
         #[arg(long, default_value_t = 4)]
         cols: usize,
+        /// Do not draw the LUT name on each tile
+        #[arg(long)]
+        no_labels: bool,
         #[arg(long, default_value = "luts")]
         lut_dir: PathBuf,
         #[command(flatten)]
@@ -133,18 +136,34 @@ fn resolve_lut(name: &str, dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Escape a path for use inside an ffmpeg filtergraph option value.
-fn esc(p: &Path) -> String {
-    let mut s = String::new();
-    for c in p.to_string_lossy().chars() {
-        if matches!(c, '\\' | ':' | '\'' | ',' | '[' | ']' | ';' | '=') {
-            s.push('\\');
-        }
-        s.push(c);
+fn esc_char(c: char) -> String {
+    if matches!(c, '\\' | ':' | '\'' | ',' | '[' | ']' | ';' | '=') {
+        format!("\\{c}")
+    } else {
+        c.to_string()
     }
-    s
+}
+
+fn esc(p: &Path) -> String {
+    p.to_string_lossy().chars().map(esc_char).collect()
 }
 
 type Adjust = AdjustArgs;
+
+/// drawtext filter that writes `name` in the top-left corner of a tile.
+fn label_filter(name: &str) -> String {
+    let text: String = name
+        .chars()
+        .map(|c| {
+            if c == '%' {
+                "\\%".to_string()
+            } else {
+                esc_char(c)
+            }
+        })
+        .collect();
+    format!("drawtext=text={text}:x=10:y=10:fontsize=h/14:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=6")
+}
 
 fn validate(a: &Adjust) -> Result<(), String> {
     if !(-1.0..=1.0).contains(&a.brightness)
@@ -299,6 +318,7 @@ fn run() -> Result<(), String> {
             at,
             width,
             cols,
+            no_labels,
             lut_dir,
             adjust,
         } => {
@@ -322,6 +342,18 @@ fn run() -> Result<(), String> {
                 let mut chain: Vec<String> = base.iter().cloned().collect();
                 if i > 0 {
                     chain.push(format!("lut3d=file={}", esc(&luts[i - 1])));
+                }
+                if !no_labels {
+                    let name = if i == 0 {
+                        "original".to_string()
+                    } else {
+                        luts[i - 1]
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("?")
+                            .to_string()
+                    };
+                    chain.push(label_filter(&name));
                 }
                 g.push_str(&format!(
                     "[s{i}]{}[o{i}];",
@@ -411,5 +443,11 @@ mod tests {
             temperature: None,
         };
         assert!(build_filter(&a, None).is_none());
+    }
+
+    #[test]
+    fn label_text_cannot_break_the_filtergraph() {
+        let f = label_filter("a:b,c'd%e");
+        assert!(f.contains(r"text=a\:b\,c\'d\%e:"), "{f}");
     }
 }

@@ -4,7 +4,7 @@ Free, local video editor. First features: footage adjustments and LUTs.
 
 ```
 lumacut luts [DIR]                          # list LUTs in DIR (default ./luts)
-lumacut sheet in.mp4 sheet.png --at 5       # original + every LUT on one frame
+lumacut sheet in.mp4 sheet.png --at 5       # labelled: original + every LUT (--no-labels to hide)
 lumacut preview in.mp4 p.png --at 5 --lut Vivid
 lumacut grade in.mp4 out.mp4 --lut Vivid --contrast 1.1 --crf 20
 ```
