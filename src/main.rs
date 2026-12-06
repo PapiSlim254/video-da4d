@@ -19,6 +19,9 @@ struct AdjustArgs {
     /// Colour temperature in Kelvin (1000..40000); omit to leave alone
     #[arg(long)]
     temperature: Option<u32>,
+    /// LUT strength in percent, 0 = off, 100 = full (.cube LUTs only below 100)
+    #[arg(long, default_value_t = 100.0)]
+    strength: f32,
 }
 
 #[derive(Subcommand)]
@@ -165,6 +168,91 @@ fn label_filter(name: &str) -> String {
     format!("drawtext=text={text}:x=10:y=10:fontsize=h/14:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=6")
 }
 
+/// Temp files that are deleted when dropped.
+#[derive(Default)]
+struct TempFiles(Vec<PathBuf>);
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Mix a 3D `.cube` LUT with the identity: `strength` 0..100 percent.
+fn blend_cube(text: &str, strength: f32) -> Result<String, String> {
+    let k = strength / 100.0;
+    let (mut size, mut lo, mut hi) = (0usize, [0f32; 3], [1f32; 3]);
+    let mut out = String::new();
+    let mut idx = 0usize;
+    for line in text.lines() {
+        let t = line.trim();
+        let mut it = t.split_whitespace();
+        let key = it.next().unwrap_or("");
+        let nums: Vec<f32> = t
+            .split_whitespace()
+            .filter_map(|w| w.parse().ok())
+            .collect();
+        let is_data = nums.len() == 3 && t.split_whitespace().count() == 3;
+        match key {
+            "LUT_1D_SIZE" => return Err("strength below 100 needs a 3D LUT".into()),
+            "LUT_3D_SIZE" => size = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+            "DOMAIN_MIN" if nums.len() == 3 => lo = [nums[0], nums[1], nums[2]],
+            "DOMAIN_MAX" if nums.len() == 3 => hi = [nums[0], nums[1], nums[2]],
+            _ => {}
+        }
+        if !is_data {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if size < 2 {
+            return Err("LUT data before LUT_3D_SIZE".into());
+        }
+        let pos = [idx % size, (idx / size) % size, idx / (size * size)];
+        let mut v = [0f32; 3];
+        for c in 0..3 {
+            let ident = lo[c] + (hi[c] - lo[c]) * pos[c] as f32 / (size - 1) as f32;
+            v[c] = ident + (nums[c] - ident) * k;
+        }
+        out.push_str(&format!("{:.6} {:.6} {:.6}\n", v[0], v[1], v[2]));
+        idx += 1;
+    }
+    if size < 2 || idx != size * size * size {
+        return Err("malformed 3D LUT (wrong number of entries)".into());
+    }
+    Ok(out)
+}
+
+/// The LUT file to hand to ffmpeg: the original at full strength, else a blended copy.
+fn lut_at_strength(
+    path: &Path,
+    strength: f32,
+    tag: usize,
+    tmp: &mut TempFiles,
+) -> Result<PathBuf, String> {
+    if strength >= 100.0 {
+        return Ok(path.to_path_buf());
+    }
+    let is_cube = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase)
+        .as_deref()
+        == Some("cube");
+    if !is_cube {
+        return Err("strength below 100 needs a .cube LUT".into());
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let blended = blend_cube(&text, strength).map_err(|e| format!("{}: {e}", path.display()))?;
+    let out = std::env::temp_dir().join(format!("lumacut-lut-{}-{tag}.cube", std::process::id()));
+    std::fs::write(&out, blended).map_err(|e| format!("cannot write temp LUT: {e}"))?;
+    tmp.0.push(out.clone());
+    Ok(out)
+}
+
 fn validate(a: &Adjust) -> Result<(), String> {
     if !(-1.0..=1.0).contains(&a.brightness)
         || !(0.0..=2.0).contains(&a.contrast)
@@ -172,6 +260,9 @@ fn validate(a: &Adjust) -> Result<(), String> {
         || !(0.1..=10.0).contains(&a.gamma)
     {
         return Err("adjustment value out of range (see --help)".into());
+    }
+    if !(0.0..=100.0).contains(&a.strength) {
+        return Err("strength must be 0..100".into());
     }
     if a.temperature.is_some_and(|k| !(1000..=40000).contains(&k)) {
         return Err("temperature must be 1000..40000".into());
@@ -255,9 +346,12 @@ fn run() -> Result<(), String> {
             if crf > 51 {
                 return Err("crf must be 0..51".into());
             }
+            let mut tmp = TempFiles::default();
             let lut_path = lut
                 .as_deref()
                 .map(|n| resolve_lut(n, &lut_dir))
+                .transpose()?
+                .map(|p| lut_at_strength(&p, adjust.strength, 0, &mut tmp))
                 .transpose()?;
             let filter = build_filter(&adjust, lut_path.as_deref());
             let mut cmd = Command::new("ffmpeg");
@@ -296,9 +390,12 @@ fn run() -> Result<(), String> {
             adjust,
         } => {
             validate(&adjust)?;
+            let mut tmp = TempFiles::default();
             let lut_path = lut
                 .as_deref()
                 .map(|n| resolve_lut(n, &lut_dir))
+                .transpose()?
+                .map(|p| lut_at_strength(&p, adjust.strength, 0, &mut tmp))
                 .transpose()?;
             let frame = grab_frame(&input, at, width)?;
             let mut cmd = Command::new("ffmpeg");
@@ -330,6 +427,12 @@ fn run() -> Result<(), String> {
                     lut_dir.display()
                 ));
             }
+            let mut tmp = TempFiles::default();
+            let used: Vec<PathBuf> = luts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| lut_at_strength(p, adjust.strength, i, &mut tmp))
+                .collect::<Result<_, _>>()?;
             let frame = grab_frame(&input, at, width)?;
             let n = luts.len() + 1;
             let base = build_filter(&adjust, None);
@@ -341,7 +444,7 @@ fn run() -> Result<(), String> {
             for i in 0..n {
                 let mut chain: Vec<String> = base.iter().cloned().collect();
                 if i > 0 {
-                    chain.push(format!("lut3d=file={}", esc(&luts[i - 1])));
+                    chain.push(format!("lut3d=file={}", esc(&used[i - 1])));
                 }
                 if !no_labels {
                     let name = if i == 0 {
@@ -428,6 +531,7 @@ mod tests {
             saturation: 1.0,
             gamma: 1.0,
             temperature: None,
+            strength: 100.0,
         };
         let f = build_filter(&a, Some(Path::new("my luts/a:b,c.cube"))).unwrap();
         assert!(f.contains(r"a\:b\,c.cube"), "{f}");
@@ -441,6 +545,7 @@ mod tests {
             saturation: 1.0,
             gamma: 1.0,
             temperature: None,
+            strength: 100.0,
         };
         assert!(build_filter(&a, None).is_none());
     }
@@ -449,5 +554,51 @@ mod tests {
     fn label_text_cannot_break_the_filtergraph() {
         let f = label_filter("a:b,c'd%e");
         assert!(f.contains(r"text=a\:b\,c\'d\%e:"), "{f}");
+    }
+
+    fn tiny_cube() -> String {
+        // 2x2x2 LUT that inverts every channel
+        let mut t = String::from("LUT_3D_SIZE 2\n");
+        for b in 0..2 {
+            for g in 0..2 {
+                for r in 0..2 {
+                    t.push_str(&format!("{} {} {}\n", 1 - r, 1 - g, 1 - b));
+                }
+            }
+        }
+        t
+    }
+
+    fn first_data(t: &str, n: usize) -> Vec<f32> {
+        t.lines()
+            .filter(|l| !l.starts_with("LUT"))
+            .nth(n)
+            .unwrap()
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn strength_zero_is_identity_and_half_is_in_between() {
+        let cube = tiny_cube();
+        // entry 0 is input (0,0,0): full LUT maps it to white, identity keeps black
+        let none = blend_cube(&cube, 0.0).unwrap();
+        let half = blend_cube(&cube, 50.0).unwrap();
+        let full = blend_cube(&cube, 100.0).unwrap();
+        let (n, h, f) = (
+            first_data(&none, 0),
+            first_data(&half, 0),
+            first_data(&full, 0),
+        );
+        assert!(n[0] < h[0] && h[0] < f[0], "{n:?} {h:?} {f:?}");
+        assert_eq!(first_data(&none, 7), vec![1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn truncated_lut_is_rejected() {
+        let mut cube = tiny_cube();
+        cube.truncate(cube.len() - 6);
+        assert!(blend_cube(&cube, 50.0).is_err());
     }
 }
