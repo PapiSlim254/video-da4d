@@ -9,7 +9,9 @@
     "userInterfaceStyle": "dark",
     "backgroundColor": "#07080A",
     "newArchEnabled": true,
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.rillow.videoda4d",
@@ -46,12 +48,16 @@
     ],
     "runtimeVersion": "1.0.0-ios54",
     "updates": {
-      "enabled": false
+      "enabled": true,
+      "url": "https://u.expo.dev/f4f21ff6-5adc-4655-9721-b9af831b7fec",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     },
     "extra": {
       "eas": {
-        "projectId": "PENDING_EAS_PROJECT_ID"
+        "projectId": "f4f21ff6-5adc-4655-9721-b9af831b7fec"
       }
-    }
+    },
+    "owner": "video-da4d"
   }
 }

@@ -20,7 +20,7 @@
   "submit": {
     "production": {
       "ios": {
-        "ascAppId": "PENDING_ASC_APP_ID",
+        "ascAppId": "6844065534",
         "ascApiKeyPath": "/home/cloud/.config/videoda4d/keys/AuthKey_XD6UA39CCG.p8",
         "ascApiKeyId": "XD6UA39CCG",
         "ascApiKeyIssuerId": "3f872f83-1e63-41c9-ab14-a1569be3eac6"
