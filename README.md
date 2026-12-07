@@ -74,6 +74,27 @@ HOLDINGS LTD).
 - AVFoundation-supported codecs only; containers it cannot decode (e.g. MKV) are
   rejected at import.
 - One source clip per project; cuts are kept ranges of that clip.
-- HDR sources are processed in SDR (LUTs are sRGB). HDR pass-through is not implemented.
 - Timeline UI is iPad-first. iPhone portrait uses a bottom panel; in landscape the
   inspector becomes a sheet and the timeline goes compact.
+
+## Format support (what the iPhone records)
+
+| Source | Edited | Delivered |
+|---|---|---|
+| H.264 8-bit (1080p / 4K) | yes | HEVC or H.264 |
+| HEVC 8-bit | yes | HEVC or H.264 |
+| HEVC 10-bit HDR (HLG, "HDR video" on by default) | yes, tone-mapped | SDR Rec.709 |
+| Dolby Vision (HLG + RPU) | yes, RPU dropped | SDR Rec.709 |
+| ProRes (including Apple Log) | yes, re-encoded | HEVC or H.264 |
+| Cinematic mode | yes, focus baked in | HEVC or H.264, depth track dropped |
+| Slo-mo 120 / 240 fps | yes | up to 60 fps, duration preserved |
+| Timelapse | yes | up to 60 fps |
+| Spatial video (MV-HEVC) | yes | flattened to 2D |
+| Multiple audio tracks | yes | all tracks preserved |
+
+HDR is deliberately not passed through yet: the grade pipeline renders 8-bit SDR, so the
+export is tagged Rec.709. Tagging an HDR file with SDR pixels is what made Photos reject
+exports with `PHPhotosErrorDomain 3164`.
+
+Photos saving goes through the native engine (`PHAssetCreationRequest`) and, if Photos
+refuses the file, retries as a QuickTime remux and finally as an H.264 re-encode.

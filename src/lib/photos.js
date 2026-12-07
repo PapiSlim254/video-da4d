@@ -1,7 +1,13 @@
 /*
- * Save finished exports to the iPad photo library.
+ * Save finished exports to the photo library.
  *
- * Why createAssetAsync is the primary path:
+ * Primary path is now the native engine's PHAssetCreationRequest
+ * (VideoEngine.saveToPhotos): it surfaces the real Photos error, and when
+ * Photos refuses the file it re-muxes to QuickTime and finally re-encodes
+ * H.264 before giving up. That retry ladder is what actually fixes
+ * "PHPhotosErrorDomain 3164" on HEVC / HDR exports.
+ *
+ * Why the expo-media-library path is still here (fallback only):
  *   expo-media-library's saveToLibraryAsync (iOS) refuses any video for which
  *   UIVideoAtPathIsCompatibleWithSavedPhotosAlbum() returns false, and that
  *   legacy check is unreliable for HEVC, which is our default export codec.
@@ -23,6 +29,7 @@
  */
 import { Linking } from 'react-native';
 import * as MediaLibrary from 'expo-media-library';
+import { VideoEngine } from './engine';
 
 const MESSAGES = {
   unavailable: 'Photos isn’t available on this device.',
@@ -100,6 +107,15 @@ export async function saveVideoToPhotos(uri, meta) {
     if (!permission) return;
     blocked = !permission.granted && permission.canAskAgain === false;
   };
+
+  // 1. Native save first — exact error, plus remux / H.264 fallbacks inside it.
+  if (typeof VideoEngine.saveToPhotos === 'function') {
+    const native = await safeCall(() => VideoEngine.saveToPhotos(uri));
+    if (!native.error && native.value?.saved) {
+      return { saved: true, method: native.value.method || 'native' };
+    }
+    if (native.error) note(native.error);
+  }
 
   // 2. Full access already granted -> HEVC-safe path.
   const full = await safeCall(() => MediaLibrary.getPermissionsAsync(false));

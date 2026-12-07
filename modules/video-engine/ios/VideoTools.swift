@@ -3,6 +3,7 @@ import AVFoundation
 import CoreImage
 import CoreGraphics
 import UIKit
+import Photos
 
 enum VideoEngineError: LocalizedError {
   case invalidURI
@@ -12,6 +13,7 @@ enum VideoEngineError: LocalizedError {
   case exportFailed(String)
   case thumbnailFailed(String)
   case lutNotFound
+  case photoSave(String)
 
   var errorDescription: String? {
     switch self {
@@ -22,6 +24,7 @@ enum VideoEngineError: LocalizedError {
     case .exportFailed(let message): return message
     case .thumbnailFailed(let message): return message
     case .lutNotFound: return "That LUT could not be loaded"
+    case .photoSave(let message): return message
     }
   }
 }
@@ -112,6 +115,21 @@ enum VideoTools {
     let fps = track.nominalFrameRate
     let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
     let fileSize = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+    let audioTracks = asset.tracks(withMediaType: .audio)
+
+    // Everything below decides how the clip has to be handled. iPhone records
+    // H.264, HEVC, 10-bit HLG/Dolby Vision HDR (often "HDR video" is on by
+    // default), ProRes (incl. Apple Log), Cinematic, slo-mo, timelapse and
+    // spatial (MV-HEVC). The grade pipeline renders SDR Rec.709, so the export
+    // has to be tagged honestly or Photos rejects the file.
+    let ext = formatExtensions(of: track)
+    let bitDepth = (ext["BitsPerComponent"] as? NSNumber)?.intValue ?? 8
+    let primaries = ext["ColorPrimaries"] as? String
+    let transfer = ext["TransferFunction"] as? String
+    let hdr = isHDRTransfer(transfer) || primaries == "ITU_R_2020"
+    let stereo = ext["StereoCameraBaseline"] != nil
+      || ext["ViewPackingKind"] != nil
+      || ext["ProjectionKind"] != nil
 
     return [
       "uri": url.absoluteString,
@@ -120,11 +138,40 @@ enum VideoTools {
       "height": Int(oriented.height.rounded()),
       "fps": Double(fps),
       "codec": codec,
-      "hasAudio": !asset.tracks(withMediaType: .audio).isEmpty,
+      "hasAudio": !audioTracks.isEmpty,
+      "audioTracks": audioTracks.count,
+      "bitDepth": bitDepth,
+      "colorPrimaries": primaries ?? "",
+      "transferFunction": transfer ?? "",
+      "hdr": hdr,
+      "stereo": stereo,
+      "rotation": rotationDegrees(of: track),
+      "highFrameRate": Double(fps) > 60,
       "fileName": url.deletingPathExtension().lastPathComponent,
       "fileSize": fileSize
     ]
   }
+
+  static func formatExtensions(of track: AVAssetTrack) -> [String: Any] {
+    guard let description = track.formatDescriptions.first else { return [:] }
+    let format = description as! CMFormatDescription
+    return (CMFormatDescriptionGetExtensions(format) as? [String: Any]) ?? [:]
+  }
+
+  static func isHDRTransfer(_ transfer: String?) -> Bool {
+    guard let transfer else { return false }
+    return transfer == "ITU_R_2100_HLG"
+      || transfer == "SMPTE_ST_2084_PQ"
+      || transfer == "SMPTE_ST_428_1"
+  }
+
+  static func rotationDegrees(of track: AVAssetTrack) -> Int {
+    let transform = track.preferredTransform
+    let radians = atan2(transform.b, transform.a)
+    let degrees = Int((radians * 180 / .pi).rounded())
+    return ((degrees % 360) + 360) % 360
+  }
+
 
   static func fourCC(_ track: AVAssetTrack) -> String {
     guard let description = track.formatDescriptions.first else { return "unknown" }
@@ -254,6 +301,14 @@ enum VideoTools {
 
     videoComposition.renderSize = size
     videoComposition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps.rounded())))
+    // The grade pipeline renders 8-bit SDR pixels. Tag the file Rec.709 so it is
+    // honest: an HDR-tagged file carrying SDR pixels is exactly what Photos
+    // refuses to import (PHPhotosErrorDomain 3164), and it is also why HDR
+    // source clips could export but never save.
+    videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+    videoComposition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+    videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+    videoComposition.renderScale = 1
     return videoComposition
   }
 
@@ -480,6 +535,122 @@ enum VideoTools {
       "size": values?.fileSize ?? 0,
       "codec": wantsH264 ? "H.264" : "HEVC"
     ]
+  }
+
+  // MARK: - Photos
+
+  static func photoAuthorization() async -> PHAuthorizationStatus {
+    let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+    guard current == .notDetermined else { return current }
+    return await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+  }
+
+  /// Saves an exported file straight into Photos through PHAssetCreationRequest,
+  /// with two progressively more conservative retries. expo-media-library only
+  /// surfaces "PHPhotosErrorDomain 3164" and stops, which is why HEVC/HDR
+  /// exports used to export fine and then vanish.
+  static func saveToPhotos(uri: String) async throws -> [String: Any] {
+    guard let source = url(from: uri),
+          FileManager.default.fileExists(atPath: source.path) else {
+      throw VideoEngineError.photoSave("The exported file couldn't be found. Try exporting again.")
+    }
+    let attributes = try? FileManager.default.attributesOfItem(atPath: source.path)
+    let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+    guard size > 0 else {
+      throw VideoEngineError.photoSave("The exported file is empty. Try exporting again.")
+    }
+
+    let status = await photoAuthorization()
+    guard status == .authorized || status == .limited else {
+      let message = (status == .denied || status == .restricted)
+        ? "Photos access is off for Video D4D. Turn it on in Settings, then retry."
+        : "Video D4D isn't allowed to add to Photos."
+      throw VideoEngineError.photoSave(message)
+    }
+
+    var attempts: [String] = []
+
+    do {
+      try await writeAsset(from: source)
+      return ["saved": true, "method": "direct", "detail": ""]
+    } catch {
+      attempts.append("direct — \(describe(error))")
+    }
+
+    // Photos is stricter about MP4 resources than about QuickTime ones. Re-mux
+    // (no re-encode) into .mov and try again.
+    if let copy = try? await compatibilityCopy(source, preset: AVAssetExportPresetPassthrough) {
+      do {
+        try await writeAsset(from: copy)
+        return ["saved": true, "method": "remux", "detail": ""]
+      } catch {
+        attempts.append("remux — \(describe(error))")
+      }
+      try? FileManager.default.removeItem(at: copy)
+    }
+
+    // Last resort: a plain H.264 re-encode. The grade is already baked into the
+    // file, so this only changes container and codec.
+    if let copy = try? await compatibilityCopy(source, preset: AVAssetExportPresetHighestQuality) {
+      do {
+        try await writeAsset(from: copy)
+        return ["saved": true, "method": "h264", "detail": ""]
+      } catch {
+        attempts.append("h264 — \(describe(error))")
+      }
+      try? FileManager.default.removeItem(at: copy)
+    }
+
+    throw VideoEngineError.photoSave("Photos rejected the video. " + attempts.joined(separator: " · "))
+  }
+
+  private static func writeAsset(from url: URL) async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      PHPhotoLibrary.shared().performChanges({
+        let request = PHAssetCreationRequest.forAsset()
+        let options = PHAssetResourceCreationOptions()
+        options.shouldMoveFile = false
+        request.addResource(with: .video, fileURL: url, options: options)
+      }, completionHandler: { success, error in
+        if success {
+          continuation.resume()
+        } else {
+          continuation.resume(throwing: error ?? VideoEngineError.photoSave("Photos rejected the file"))
+        }
+      })
+    }
+  }
+
+  private static func compatibilityCopy(_ source: URL, preset: String) async throws -> URL {
+    let asset = AVURLAsset(url: source)
+    guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
+      throw VideoEngineError.photoSave("Could not prepare a compatible copy")
+    }
+    let directory = try cacheDirectory("Exports")
+    let url = directory.appendingPathComponent(
+      "Photos-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6)).mov"
+    )
+    session.outputURL = url
+    let types = session.supportedFileTypes
+    guard let outputType = types.contains(.mov) ? AVFileType.mov : types.first else {
+      throw VideoEngineError.photoSave("This video cannot be converted for Photos")
+    }
+    session.outputFileType = outputType
+    session.shouldOptimizeForNetworkUse = true
+
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      session.exportAsynchronously { continuation.resume() }
+    }
+    guard session.status == .completed else {
+      try? FileManager.default.removeItem(at: url)
+      throw session.error ?? VideoEngineError.exportFailed("Compatibility copy failed")
+    }
+    return url
+  }
+
+  private static func describe(_ error: Error) -> String {
+    let ns = error as NSError
+    return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
   }
 
   // MARK: - Housekeeping

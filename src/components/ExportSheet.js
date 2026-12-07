@@ -106,7 +106,8 @@ export default function ExportSheet({
     setSaveState('saving');
     setSaveError(null);
     try {
-      await saveVideoToPhotos(target.uri, { size: target.size });
+      const outcome = await saveVideoToPhotos(target.uri, { size: target.size });
+      logInfo('Photos save', outcome?.method || 'unknown');
       setSaveState('saved');
     } catch (photosError) {
       console.warn('Save to Photos failed', photosError?.code, photosError?.detail);
@@ -254,6 +255,12 @@ export default function ExportSheet({
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryKey}>Look</Text>
                   <Text style={styles.summaryValue}>{lut?.name || 'None'}</Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryKey}>Colour</Text>
+                  <Text style={styles.summaryValue}>
+                    {video.hdr ? 'SDR (from HDR)' : 'SDR'}
+                  </Text>
                 </View>
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryKey}>Codec</Text>

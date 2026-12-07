@@ -87,6 +87,16 @@ public class VideoEngineModule: Module {
       }
     }
 
+    AsyncFunction("saveToPhotos") { (uri: String, promise: Promise) in
+      Task {
+        do {
+          promise.resolve(try await VideoTools.saveToPhotos(uri: uri))
+        } catch {
+          promise.reject("ERR_PHOTOS_SAVE", error.localizedDescription)
+        }
+      }
+    }
+
     AsyncFunction("cleanupCaches") { (promise: Promise) in
       VideoTools.cleanupCaches()
       promise.resolve(nil)

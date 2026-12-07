@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Modal,
   Pressable,
   SafeAreaView,
@@ -40,6 +41,19 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
   const [exportOpen, setExportOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const previewRef = useRef(null);
+
+  // Say it once, at import: HDR and spatial clips are edited and delivered as
+  // SDR / 2D. Silently flattening them only shows up when the client sees the
+  // final file.
+  useEffect(() => {
+    if (video.hdr && video.stereo) {
+      setNotice('HDR 3D clip: exports are SDR, 2D');
+    } else if (video.hdr) {
+      setNotice('HDR clip: exports are SDR (Rec.709)');
+    } else if (video.stereo) {
+      setNotice('3D clip: exports are 2D');
+    }
+  }, [video.hdr, video.stereo]);
 
   const outputDuration = useMemo(
     () => clips.reduce((sum, clip) => sum + (clip.end - clip.start), 0),
@@ -91,6 +105,20 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
     const value = event?.nativeEvent?.playing;
     if (typeof value === 'boolean') setPlaying(value);
   }, []);
+
+  const showClipInfo = useCallback(() => {
+    const lines = [
+      `Codec: ${codecLabel(video.codec)}`,
+      `Size: ${video.width}×${video.height}${video.rotation ? ` (${video.rotation}°)` : ''}`,
+      `Frame rate: ${Math.round(video.fps || 0)} fps${video.highFrameRate ? ' (high frame rate)' : ''}`,
+      `Depth: ${video.bitDepth || 8}-bit`,
+      `Colour: ${video.hdr ? 'HDR' : 'SDR'}${video.transferFunction ? ` · ${video.transferFunction}` : ''}`,
+      `Audio tracks: ${video.audioTracks ?? (video.hasAudio ? 1 : 0)}`,
+      `Stereo: ${video.stereo ? 'yes' : 'no'}`,
+      `Duration: ${Number(video.duration || 0).toFixed(1)} s`,
+    ];
+    Alert.alert('Clip details', lines.join('\n'));
+  }, [video]);
 
   const splitAtPlayhead = useCallback(() => {
     // Native drops clips shorter than 0.1 s, so refuse a split that would
@@ -195,7 +223,11 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
               <View style={styles.topDivider} />
             </>
           ) : null}
-          <View style={styles.fileBlock}>
+          <Pressable
+            style={styles.fileBlock}
+            onLongPress={showClipInfo}
+            delayLongPress={400}
+          >
             <Text style={styles.fileName} numberOfLines={1}>
               {video.fileName || 'Untitled clip'}
             </Text>
@@ -203,7 +235,7 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
               {resolutionLabel(video.width, video.height)} · {codecLabel(video.codec)}
               {video.fps ? ` · ${Math.round(video.fps)} fps` : ''}
             </Text>
-          </View>
+          </Pressable>
         </View>
         <View style={styles.topRight}>
           {short ? (
@@ -253,6 +285,18 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{codecLabel(video.codec)}</Text>
               </View>
+              {video.hdr ? (
+                <View style={[styles.badge, styles.badgeWarn]}>
+                  <Ionicons name="sunny-outline" size={10} color={colors.teal} />
+                  <Text style={[styles.badgeText, { color: colors.teal }]}>HDR→SDR</Text>
+                </View>
+              ) : null}
+              {video.stereo ? (
+                <View style={[styles.badge, styles.badgeWarn]}>
+                  <Ionicons name="glasses-outline" size={10} color={colors.teal} />
+                  <Text style={[styles.badgeText, { color: colors.teal }]}>3D→2D</Text>
+                </View>
+              ) : null}
               {activeLut ? (
                 <View style={[styles.badge, styles.badgeLook]}>
                   <Ionicons name="color-palette" size={10} color={colors.accent} />
@@ -467,6 +511,10 @@ const styles = StyleSheet.create({
   badgeLook: {
     borderColor: 'rgba(255,158,61,0.4)',
     backgroundColor: 'rgba(20,12,4,0.7)',
+  },
+  badgeWarn: {
+    borderColor: 'rgba(70,215,196,0.35)',
+    backgroundColor: 'rgba(8,26,24,0.7)',
   },
   badgeText: {
     color: '#DCE3EB',

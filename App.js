@@ -79,7 +79,10 @@ export default function App() {
       logInfo(
         'Import',
         `${info.width}x${info.height}`,
+        `${info.bitDepth || 8}-bit`,
         info.codec,
+        info.hdr ? 'HDR' : 'SDR',
+        info.stereo ? 'stereo' : 'mono',
         `${Math.round(info.duration * 10) / 10}s`,
         `${Math.round((info.fileSize || 0) / 1024 / 1024)}MB`
       );
