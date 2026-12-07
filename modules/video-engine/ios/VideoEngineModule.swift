@@ -129,6 +129,10 @@ public class VideoEngineModule: Module {
         view.playing = value
       }
 
+      Prop("muted") { (view: VideoEngineView, value: Bool) in
+        view.isMuted = value
+      }
+
       AsyncFunction("seek") { (view: VideoEngineView, seconds: Double) in
         view.seek(toSource: seconds)
       }

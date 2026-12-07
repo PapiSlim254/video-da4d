@@ -263,6 +263,14 @@ export default function ExportSheet({
                   </Text>
                 </View>
                 <View style={styles.summaryRow}>
+                  <Text style={styles.summaryKey}>Audio</Text>
+                  <Text style={styles.summaryValue}>
+                    {video.hasAudio
+                      ? `${video.audioTracks || 1} track${(video.audioTracks || 1) === 1 ? '' : 's'}`
+                      : 'none in this clip'}
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
                   <Text style={styles.summaryKey}>Codec</Text>
                   <Text style={styles.summaryValue}>{codec === 'hevc' ? 'HEVC' : 'H.264'}</Text>
                 </View>
@@ -313,7 +321,14 @@ export default function ExportSheet({
               <Text style={styles.title}>Export complete</Text>
               <Text style={styles.subtitle}>
                 {result.width}×{result.height} · {result.codec} · {fileSize(result.size)}
+                {result.hasAudio === false ? ' · no audio' : ' · with audio'}
               </Text>
+              {video.hasAudio && result.hasAudio === false ? (
+                <Text style={[styles.saveHint, { color: colors.danger }]}>
+                  The source clip has audio but this file has none. Send me the log, or try
+                  H.264.
+                </Text>
+              ) : null}
               {saveState === 'saving' || saveState === 'idle' ? (
                 <View style={styles.savedRow}>
                   <ActivityIndicator size="small" color={colors.muted} />

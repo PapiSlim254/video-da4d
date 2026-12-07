@@ -23,6 +23,7 @@ final class VideoEngineView: ExpoView {
   private var sourceUri: String?
   private var desiredPlaying = false
   private var lastEmit: CFTimeInterval = 0
+  private var muted: Bool = false
 
   var projectJson: String? {
     didSet {
@@ -50,6 +51,13 @@ final class VideoEngineView: ExpoView {
     }
   }
 
+  var isMuted: Bool = false {
+    didSet {
+      muted = isMuted
+      player?.isMuted = isMuted
+    }
+  }
+
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     clipsToBounds = true
@@ -57,6 +65,10 @@ final class VideoEngineView: ExpoView {
     playerLayer.videoGravity = .resizeAspect
     playerLayer.backgroundColor = UIColor.black.cgColor
     layer.addSublayer(playerLayer)
+    // Without this the default category is soloAmbient, which obeys the Ring /
+    // Silent switch — the classic "the editor has no sound" report on an
+    // iPhone whose ringer is off.
+    configureAudioSession()
   }
 
   override func layoutSubviews() {
@@ -69,6 +81,13 @@ final class VideoEngineView: ExpoView {
 
   deinit {
     teardownPlayer()
+    try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+  }
+
+  private func configureAudioSession() {
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+    try? session.setActive(true)
   }
 
   // MARK: - Props
@@ -125,6 +144,7 @@ final class VideoEngineView: ExpoView {
       item.videoComposition = videoComposition
       let player = AVPlayer(playerItem: item)
       player.actionAtItemEnd = .pause
+      player.isMuted = muted
 
       self.player = player
       self.item = item

@@ -33,6 +33,7 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
   const [selected, setSelected] = useState(0);
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [adjustments, setAdjustments] = useState(DEFAULT_ADJUSTMENTS);
   const [activeLut, setActiveLut] = useState(null);
   const [lutIntensity, setLutIntensity] = useState(1);
@@ -271,6 +272,7 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
               projectJson={projectJson}
               gradeJson={gradeJson}
               playing={playing}
+              muted={muted}
               onTimeUpdate={handleTimeUpdate}
               onPlaybackState={handlePlaybackState}
               onError={(event) => setNotice(event?.nativeEvent?.message || 'Preview error')}
@@ -308,6 +310,18 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
             </View>
 
             <View style={styles.transport}>
+              <Pressable
+                onPress={() => setMuted((value) => !value)}
+                style={({ pressed }) => [styles.speaker, pressed && { opacity: 0.7 }]}
+                hitSlop={8}
+                accessibilityLabel={muted ? 'Unmute preview' : 'Mute preview'}
+              >
+                <Ionicons
+                  name={muted || !video.hasAudio ? 'volume-mute' : 'volume-high'}
+                  size={16}
+                  color={video.hasAudio ? colors.text : colors.faint}
+                />
+              </Pressable>
               <Pressable
                 onPress={() => setPlaying((value) => !value)}
                 style={({ pressed }) => [styles.playButton, pressed && { opacity: 0.8 }]}
@@ -543,6 +557,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  speaker: {
+    paddingHorizontal: 4,
+    paddingVertical: 8,
   },
   timecode: {
     color: colors.text,

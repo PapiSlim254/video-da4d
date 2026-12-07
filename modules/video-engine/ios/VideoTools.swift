@@ -193,6 +193,18 @@ enum VideoTools {
 
   // MARK: - Composition
 
+  /// Track time ranges can come back invalid (spatial audio, some camera
+  /// containers). Falling back to the whole asset keeps the audio insert alive.
+  static func usableRange(_ range: CMTimeRange, fallbackDuration: Double) -> CMTimeRange {
+    if range.start.isValid, range.duration.isValid, range.duration.seconds > 0.001 {
+      return range
+    }
+    return CMTimeRange(
+      start: .zero,
+      duration: CMTime(seconds: max(0, fallbackDuration), preferredTimescale: 600)
+    )
+  }
+
   static func compose(asset: AVAsset, clips: [ClipDTO]) throws -> (AVMutableComposition, TimelineMap, Float) {
     let total = CMTimeGetSeconds(asset.duration)
     guard total.isFinite, total > 0 else { throw VideoEngineError.invalidDuration }
@@ -231,13 +243,22 @@ enum VideoTools {
       let range = CMTimeRange(start: start, end: end)
       try videoTrack.insertTimeRange(range, of: sourceVideo, at: cursor)
       for (index, audio) in audioSources.enumerated() where index < audioTracks.count {
-        // An audio track can be shorter than the video clip (or start late).
-        // Inserting the video range verbatim would throw and fail the whole
-        // export, so insert the overlap and keep it in sync.
-        let overlap = CMTimeRangeGetIntersection(range, otherRange: audio.timeRange)
-        guard overlap.duration > .zero else { continue }
-        let insertAt = CMTimeAdd(cursor, CMTimeSubtract(overlap.start, range.start))
-        try? audioTracks[index].insertTimeRange(overlap, of: audio, at: insertAt)
+        // An audio track can be shorter than the video clip, start late, or
+        // report an invalid time range (spatial audio, some camera files).
+        // Insert the overlap, and fall back to the clip range if the track
+        // reports nothing usable — otherwise a single odd track silently
+        // produces a video with no sound.
+        let available = usableRange(audio.timeRange, fallbackDuration: total)
+        let overlap = CMTimeRangeGetIntersection(range, otherRange: available)
+        let segment = (overlap.duration.isValid && overlap.duration.seconds > 0.001)
+          ? overlap
+          : range
+        let insertAt = CMTimeAdd(cursor, CMTimeSubtract(segment.start, range.start))
+        do {
+          try audioTracks[index].insertTimeRange(segment, of: audio, at: insertAt)
+        } catch {
+          NSLog("VideoD4D audio insert failed: %@", error.localizedDescription)
+        }
       }
       cursor = CMTimeAdd(cursor, range.duration)
     }
@@ -526,6 +547,14 @@ enum VideoTools {
     }
 
     let values = try? outputURL.resourceValues(forKeys: [.fileSizeKey])
+    // Verify what actually landed in the file instead of assuming the
+    // composition carried the sound.
+    let outputAsset = AVURLAsset(url: outputURL)
+    let outputAudioTracks = outputAsset.tracks(withMediaType: .audio).count
+    let sourceHadAudio = !asset.tracks(withMediaType: .audio).isEmpty
+    if sourceHadAudio && outputAudioTracks == 0 {
+      NSLog("VideoD4D export lost the source audio track")
+    }
 
     return [
       "uri": outputURL.absoluteString,
@@ -533,7 +562,9 @@ enum VideoTools {
       "height": Int(outputSize.height),
       "duration": map.outputDuration,
       "size": values?.fileSize ?? 0,
-      "codec": wantsH264 ? "H.264" : "HEVC"
+      "codec": wantsH264 ? "H.264" : "HEVC",
+      "hasAudio": outputAudioTracks > 0,
+      "audioTracks": outputAudioTracks
     ]
   }
 
