@@ -12,7 +12,7 @@ public class VideoEngineModule: Module {
       do {
         promise.resolve(try VideoTools.probe(uri: uri))
       } catch {
-        promise.reject("ERR_PROBE", error.localizedDescription, error)
+        promise.reject("ERR_PROBE", error.localizedDescription)
       }
     }
 
@@ -30,7 +30,7 @@ public class VideoEngineModule: Module {
           "size": lut.size
         ])
       } catch {
-        promise.reject("ERR_LUT_IMPORT", error.localizedDescription, error)
+        promise.reject("ERR_LUT_IMPORT", error.localizedDescription)
       }
     }
 
@@ -43,7 +43,7 @@ public class VideoEngineModule: Module {
         try LUTLibrary.shared.remove(id: id)
         promise.resolve(nil)
       } catch {
-        promise.reject("ERR_LUT_REMOVE", error.localizedDescription, error)
+        promise.reject("ERR_LUT_REMOVE", error.localizedDescription)
       }
     }
 
@@ -52,7 +52,7 @@ public class VideoEngineModule: Module {
         let thumbs = try VideoTools.thumbnails(uri: uri, count: count, maxWidth: CGFloat(maxWidth))
         promise.resolve(thumbs)
       } catch {
-        promise.reject("ERR_THUMBNAILS", error.localizedDescription, error)
+        promise.reject("ERR_THUMBNAILS", error.localizedDescription)
       }
     }
 
@@ -65,7 +65,7 @@ public class VideoEngineModule: Module {
         )
         promise.resolve(uri)
       } catch {
-        promise.reject("ERR_LUT_PREVIEW", error.localizedDescription, error)
+        promise.reject("ERR_LUT_PREVIEW", error.localizedDescription)
       }
     }
 
@@ -82,7 +82,7 @@ public class VideoEngineModule: Module {
           }
           promise.resolve(result)
         } catch {
-          promise.reject("ERR_EXPORT", error.localizedDescription, error)
+          promise.reject("ERR_EXPORT", error.localizedDescription)
         }
       }
     }
@@ -112,3 +112,4 @@ public class VideoEngineModule: Module {
     }
   }
 }
+
