@@ -12,10 +12,15 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import * as MediaLibrary from 'expo-media-library';
 import { colors, radii } from '../theme';
 import { VideoEngine } from '../lib/engine';
 import { duration as formatDuration, fileSize } from '../lib/format';
+import {
+  describeSaveError,
+  ensureAddPermission,
+  openAppSettings,
+  saveVideoToPhotos,
+} from '../lib/photos';
 import { GhostButton, GradientButton } from './UI';
 
 function OptionChip({ label, detail, active, onPress }) {
@@ -50,7 +55,8 @@ export default function ExportSheet({
   const [phase, setPhase] = useState('setup');
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState(null);
-  const [saved, setSaved] = useState(false);
+  const [saveState, setSaveState] = useState('idle');
+  const [saveError, setSaveError] = useState(null);
   const [error, setError] = useState(null);
 
   const sourceLong = Math.max(video.width, video.height);
@@ -66,7 +72,8 @@ export default function ExportSheet({
     setPhase('setup');
     setProgress(0);
     setResult(null);
-    setSaved(false);
+    setSaveState('idle');
+    setSaveError(null);
     setError(null);
     setResolution('original');
     setCodec('hevc');
@@ -92,10 +99,29 @@ export default function ExportSheet({
     return Math.max(1, Math.round((bitrate * outputDuration) / 8));
   }, [codec, outputDuration, resolution, sourceLong, video.height, video.width]);
 
+  const saveToPhotos = async (target = result) => {
+    if (!target?.uri) return;
+    setSaveState('saving');
+    setSaveError(null);
+    try {
+      await saveVideoToPhotos(target.uri, { size: target.size });
+      setSaveState('saved');
+    } catch (photosError) {
+      console.warn('Save to Photos failed', photosError?.code, photosError?.detail);
+      setSaveError(photosError);
+      setSaveState('failed');
+    }
+  };
+
   const runExport = async () => {
     setPhase('exporting');
     setProgress(0);
     setError(null);
+    setSaveState('idle');
+    setSaveError(null);
+
+    // Ask for add-to-Photos access now, before the long render, not after it.
+    ensureAddPermission().catch(() => {});
 
     const subscription = VideoEngine.addListener('onExportProgress', ({ progress: value }) => {
       setProgress(Number.isFinite(value) ? value : 0);
@@ -122,16 +148,7 @@ export default function ExportSheet({
       setResult(exported);
       setProgress(1);
       setPhase('done');
-
-      try {
-        const permission = await MediaLibrary.requestPermissionsAsync(true);
-        if (permission.granted) {
-          await MediaLibrary.saveToLibraryAsync(exported.uri);
-          setSaved(true);
-        }
-      } catch (saveError) {
-        console.warn('Save to Photos failed', saveError);
-      }
+      saveToPhotos(exported);
     } catch (exportError) {
       const message = exportError?.message || String(exportError);
       if (!/cancel/i.test(message)) {
@@ -273,16 +290,47 @@ export default function ExportSheet({
               <Text style={styles.subtitle}>
                 {result.width}×{result.height} · {result.codec} · {fileSize(result.size)}
               </Text>
-              <View style={styles.savedRow}>
-                <Ionicons
-                  name={saved ? 'checkmark-circle' : 'alert-circle-outline'}
-                  size={15}
-                  color={saved ? colors.teal : colors.muted}
-                />
-                <Text style={[styles.savedLabel, saved && { color: colors.teal }]}>
-                  {saved ? 'Saved to Photos' : 'Not saved — use Share to keep it'}
-                </Text>
-              </View>
+              {saveState === 'saving' || saveState === 'idle' ? (
+                <View style={styles.savedRow}>
+                  <ActivityIndicator size="small" color={colors.muted} />
+                  <Text style={styles.savedLabel}>Saving to Photos…</Text>
+                </View>
+              ) : null}
+              {saveState === 'saved' ? (
+                <View style={styles.savedRow}>
+                  <Ionicons name="checkmark-circle" size={15} color={colors.teal} />
+                  <Text style={[styles.savedLabel, { color: colors.teal }]}>Saved to Photos</Text>
+                </View>
+              ) : null}
+              {saveState === 'failed' ? (
+                <>
+                  <View style={styles.savedRow}>
+                    <Ionicons name="alert-circle-outline" size={15} color={colors.danger} />
+                    <Text style={[styles.savedLabel, { color: colors.danger }]}>
+                      Not saved to Photos
+                    </Text>
+                  </View>
+                  <Text style={styles.saveHint} numberOfLines={4}>
+                    {describeSaveError(saveError)}
+                  </Text>
+                  <View style={styles.saveActions}>
+                    <GhostButton
+                      label="Retry save"
+                      icon="refresh"
+                      onPress={() => saveToPhotos()}
+                      style={{ flex: 1 }}
+                    />
+                    {saveError?.canOpenSettings ? (
+                      <GhostButton
+                        label="Open Settings"
+                        icon="settings-outline"
+                        onPress={openAppSettings}
+                        style={{ flex: 1 }}
+                      />
+                    ) : null}
+                  </View>
+                </>
+              ) : null}
               <View style={styles.doneActions}>
                 <GhostButton label="Share" icon="share-outline" onPress={share} style={{ flex: 1 }} />
                 <GradientButton
@@ -474,6 +522,20 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 12,
     fontWeight: '600',
+  },
+  saveHint: {
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 4,
+    textAlign: 'center',
+    paddingHorizontal: 12,
+  },
+  saveActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+    alignSelf: 'stretch',
   },
   doneActions: {
     flexDirection: 'row',
