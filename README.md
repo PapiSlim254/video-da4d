@@ -1,1 +1,73 @@
-# video-da4d
+# Video D4D
+
+An iPad video editor for **LUTs, colour adjustments, cuts and trims** — built with
+Expo (SDK 54) and a purpose-written native Swift engine.
+
+The heavy lifting is native: Core Image grades every frame in real time for the
+preview, and the same pipeline renders the final export with AVFoundation.
+
+## What it does
+
+- **Import** any video the iPad can decode — H.264, HEVC, ProRes, MPEG-4 (MP4/MOV).
+- **Looks** — eight built-in cinematic LUTs plus `.cube` 3D LUT import; intensity
+  slider for blending the look.
+- **Adjust** — exposure, brightness, contrast, saturation, temperature, tint,
+  vibrance and vignette. Corrections run before the look, like a colourist would.
+- **Cut & trim** — trim handles for in/out points, split at the playhead, delete
+  clips, and reset. The preview always plays the assembled cut.
+- **Export** — full-resolution or 1080p/720p, HEVC or H.264, audio preserved,
+  straight to Photos (or Share). Rendering happens entirely on-device.
+
+## Architecture
+
+```
+App.js                         import flow + app shell
+src/screens/EditorScreen.js    editor layout, grade + timeline state
+src/components/Timeline.js     thumbnail rail, playhead, trim handles, cut tools
+src/components/Inspector.js    LUT grid (live thumbnails) + adjustment sliders
+src/components/ExportSheet.js  resolution/codec options, progress, Photos save
+src/lib/engine.js              JS bridge to the native module
+modules/video-engine/ios/      the native engine
+  LUT.swift                    .cube parser -> CIColorCube data, on-device library
+  Grade.swift                  Core Image pipeline (corrections -> LUT -> vignette)
+  VideoModels.swift            JSON models + source/output timeline mapping
+  VideoTools.swift             probe, composition, thumbnails, LUT previews, export
+  VideoEngineView.swift        AVPlayerLayer live preview through the grade
+  VideoEngineModule.swift      module/function surface for JS
+```
+
+The preview and export share one `GradeSettings` pipeline. Trims and cuts become
+an `AVMutableComposition`; a `AVMutableVideoComposition` applies the Core Image
+grade to each frame. The preview renders at up to 1920px for smooth playback while
+the export renders at full resolution.
+
+## Develop
+
+```bash
+npm install
+npx expo start            # dev server (needs a development build for the native module)
+npx expo prebuild -p ios  # generate ios/ locally (macOS)
+node scripts/generate-luts.mjs   # regenerate the built-in LUTs
+python3 scripts/generate-icon.py  # regenerate the app icon
+```
+
+There is no Mac in the loop for CI: `.github/workflows/ios-compile.yml` builds the
+generated Xcode workspace on a macOS runner to catch Swift/API errors without
+spending an EAS build.
+
+## Build & TestFlight
+
+EAS Build handles signing in the cloud; `eas.json` has a `production` profile with
+store distribution and a local-credentials slot. See `eas.json` and the
+`submit.production.ios` section for the App Store Connect app ID / API key once
+the app record exists.
+
+Bundle identifier: `com.rillow.videoda4d` · Apple Team: `3Y92C5M332` (RILLOW
+HOLDINGS LTD).
+
+## Known limits
+
+- LUTs must be 3D `.cube` files (1D LUTs are rejected with a clear error).
+- AVFoundation-supported codecs only; containers it cannot decode (e.g. MKV) are
+  rejected at import.
+- Timeline UI is iPad-first; iPhone works but the inspector becomes a bottom panel.

@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "Video D4D",
+    "slug": "video-da4d",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "scheme": "videoda4d",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#07080A",
+    "newArchEnabled": true,
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rillow.videoda4d",
+      "appleTeamId": "3Y92C5M332",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Video D4D needs access to your photo library to import the video you want to grade and cut.",
+        "NSPhotoLibraryAddUsageDescription": "Video D4D saves your finished, graded videos to your photo library.",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#07080A"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Video D4D needs access to your photo library to import the video you want to grade and cut."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Video D4D needs access to your photo library to import videos.",
+          "savePhotosPermission": "Video D4D saves your graded exports to your photo library.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      "expo-font"
+    ],
+    "runtimeVersion": "1.0.0-ios54",
+    "updates": {
+      "enabled": false
+    },
+    "extra": {
+      "eas": {
+        "projectId": "PENDING_EAS_PROJECT_ID"
+      }
+    }
+  }
+}
