@@ -98,3 +98,12 @@ exports with `PHPhotosErrorDomain 3164`.
 
 Photos saving goes through the native engine (`PHAssetCreationRequest`) and, if Photos
 refuses the file, retries as a QuickTime remux and finally as an H.264 re-encode.
+
+## Audio
+
+The preview plays through the media playback session (`AVAudioSession` `.playback` /
+`.moviePlayback`), so it is audible even when the Ring/Silent switch is on silent, and the
+transport has a mute toggle. Audio is carried track-for-track into the composition; if a
+track reports an invalid or empty time range, the clip range is used instead of dropping it.
+Every export re-opens the finished file and reports `hasAudio`, which the done card shows as
+"with audio" or "no audio". Per-clip volume and fades are not implemented yet (v1.1).
