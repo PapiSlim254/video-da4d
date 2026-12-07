@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, radii } from '../theme';
 import { VideoEngine } from '../lib/engine';
 import { duration as formatDuration, fileSize } from '../lib/format';
+import { logError, logInfo } from '../lib/logger';
 import {
   describeSaveError,
   ensureAddPermission,
@@ -47,6 +48,7 @@ export default function ExportSheet({
   lut,
   lutIntensity,
   outputDuration,
+  onExportStart,
   onClose,
 }) {
   const { width } = useWindowDimensions();
@@ -114,14 +116,20 @@ export default function ExportSheet({
   };
 
   const runExport = async () => {
+    // Free the GPU/CPU for the render, and ask for Photos access before the
+    // long job rather than after it (the prompt belongs on the setup screen).
+    onExportStart?.();
+    try {
+      await ensureAddPermission();
+    } catch {
+      // The save flow asks again if it needs to.
+    }
+
     setPhase('exporting');
     setProgress(0);
     setError(null);
     setSaveState('idle');
     setSaveError(null);
-
-    // Ask for add-to-Photos access now, before the long render, not after it.
-    ensureAddPermission().catch(() => {});
 
     const subscription = VideoEngine.addListener('onExportProgress', ({ progress: value }) => {
       setProgress(Number.isFinite(value) ? value : 0);
@@ -148,13 +156,22 @@ export default function ExportSheet({
       setResult(exported);
       setProgress(1);
       setPhase('done');
+      logInfo(
+        'Export done',
+        `${exported.width}x${exported.height}`,
+        exported.codec,
+        fileSize(exported.size),
+        `${Math.round((exported.duration || 0) * 10) / 10}s`
+      );
       saveToPhotos(exported);
     } catch (exportError) {
       const message = exportError?.message || String(exportError);
       if (!/cancel/i.test(message)) {
+        logError('Export failed', message);
         setError(message);
         setPhase('error');
       } else {
+        logInfo('Export cancelled');
         setPhase('setup');
       }
     } finally {
@@ -221,7 +238,7 @@ export default function ExportSheet({
               <View style={styles.optionsRow}>
                 <OptionChip
                   label="HEVC"
-                  detail="smaller · HDR-ready"
+                  detail="smaller files"
                   active={codec === 'hevc'}
                   onPress={() => setCodec('hevc')}
                 />
@@ -256,7 +273,7 @@ export default function ExportSheet({
               />
               <Text style={styles.footnote}>
                 Full quality, audio preserved. Nothing is uploaded — everything renders on
-                this iPad.
+                this device.
               </Text>
             </>
           ) : null}

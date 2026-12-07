@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radii } from '../theme';
+import { colors } from '../theme';
 import { clamp, duration as formatDuration, snapFrame, timecode } from '../lib/format';
 
 const RAIL_PAD = 14;
@@ -37,6 +37,8 @@ export default function Timeline({
   onSplit,
   onDelete,
   onReset,
+  compact = false,
+  dense = false,
 }) {
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState(null);
@@ -53,6 +55,11 @@ export default function Timeline({
 
   const trackWidth = Math.max(1, width - RAIL_PAD * 2);
   const safeDuration = Math.max(duration || 0, 0.001);
+  // Landscape phones get a shorter rail so the preview keeps usable height.
+  const railHeight = dense ? 56 : RAIL_H;
+  const rulerHeight = dense ? 16 : RULER_H;
+  const thumbWidth = dense ? 56 : 68;
+  const thumbHeight = railHeight - (dense ? 8 : 12);
 
   const timeToX = useCallback(
     (time) => RAIL_PAD + (clamp(time, 0, duration) / safeDuration) * trackWidth,
@@ -138,7 +145,7 @@ export default function Timeline({
           setDrag(null);
         },
       }),
-    [duration, fps, onChangeClips, trackWidth]
+    [fps, onChangeClips, trackWidth]
   );
 
   const startResponder = useMemo(() => makeTrimResponder('start'), [makeTrimResponder]);
@@ -177,9 +184,9 @@ export default function Timeline({
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
+      <View style={[styles.header, dense && styles.headerDense]}>
         <View style={styles.headerLeft}>
-          <Text style={styles.title}>TIMELINE</Text>
+          {compact ? null : <Text style={styles.title}>TIMELINE</Text>}
           <Text style={styles.meta}>
             {clips.length} {clips.length === 1 ? 'clip' : 'clips'} · {formatDuration(outputDuration)}
           </Text>
@@ -197,14 +204,14 @@ export default function Timeline({
       </View>
 
       <View
-        style={styles.railWrap}
+        style={[styles.railWrap, { height: rulerHeight + railHeight + (dense ? 2 : 6) }]}
         onLayout={(event) => {
           const next = event.nativeEvent.layout.width;
           widthRef.current = next;
           setWidth(next);
         }}
       >
-        <View style={styles.ruler}>
+        <View style={[styles.ruler, { height: rulerHeight }]}>
           {ticks.map((tick) => (
             <View key={tick} style={[styles.tick, { left: timeToX(tick) - 20 }]}>
               <Text style={styles.tickLabel}>{formatDuration(tick)}</Text>
@@ -212,7 +219,7 @@ export default function Timeline({
           ))}
         </View>
 
-        <View style={styles.rail}>
+        <View style={[styles.rail, { height: railHeight }]}>
           {thumbnails.map((thumb, index) => (
             <Image
               key={`${thumb.uri}-${index}`}
@@ -220,9 +227,9 @@ export default function Timeline({
               style={[
                 styles.thumb,
                 {
-                  left: timeToX(thumb.time) - 34,
-                  width: 68,
-                  height: RAIL_H - 12,
+                  left: timeToX(thumb.time) - thumbWidth / 2,
+                  width: thumbWidth,
+                  height: thumbHeight,
                 },
               ]}
             />
@@ -327,6 +334,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 6,
+  },
+  headerDense: {
+    paddingTop: 6,
+    paddingBottom: 4,
   },
   headerLeft: {
     flexDirection: 'row',

@@ -79,20 +79,26 @@ export default function Inspector({
   const [tab, setTab] = useState('looks');
   const [previews, setPreviews] = useState({});
   const [importing, setImporting] = useState(false);
-  const sourceImage = thumbs?.[0]?.uri;
+  // A mid-clip frame is more representative than the very first one, which is
+  // often a camera still finding its subject.
+  const sourceImage = thumbs?.length ? thumbs[Math.floor(thumbs.length / 2)]?.uri : undefined;
 
   useEffect(() => {
+    // Drop previews rendered from a previous frame so a stale one never shows.
+    setPreviews({});
     if (!sourceImage || !luts?.length) return undefined;
     let alive = true;
 
     (async () => {
-      const next = {};
       for (const lut of luts) {
+        if (!alive) return;
         try {
-          next[lut.id] = await VideoEngine.renderLUTPreview(lut.path, sourceImage, 280);
-          if (alive) setPreviews((current) => ({ ...current, [lut.id]: next[lut.id] }));
-        } catch {
-          // A preview is optional; the source frame is the fallback.
+          const uri = await VideoEngine.renderLUTPreview(lut.path, sourceImage, 280);
+          if (alive) setPreviews((current) => ({ ...current, [lut.id]: uri }));
+        } catch (error) {
+          // The source frame stays as the fallback, but don't fail silently:
+          // identical look cards are otherwise impossible to diagnose.
+          console.warn(`LUT preview failed for ${lut.name}:`, error?.message || error);
         }
       }
     })();

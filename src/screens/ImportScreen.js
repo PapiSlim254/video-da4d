@@ -43,7 +43,7 @@ export default function ImportScreen({ onImport, importing, lutsReady, lutCount,
           </View>
           <Text style={styles.brandName}>VIDEO D4D</Text>
         </View>
-        <Text style={styles.version}>iPad · v1.0</Text>
+        <Text style={styles.version}>v1.0 · on-device</Text>
       </View>
 
       <View style={styles.center}>
@@ -57,7 +57,7 @@ export default function ImportScreen({ onImport, importing, lutsReady, lutCount,
           </Text>
           <Text style={styles.subtitle}>
             Cinematic LUTs, pro colour adjustments and frame-accurate trims — for any
-            video on your iPad.
+            video on your device.
           </Text>
 
           <GradientButton

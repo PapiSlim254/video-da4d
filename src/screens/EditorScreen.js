@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Modal,
   Pressable,
   SafeAreaView,
   StyleSheet,
@@ -9,16 +10,23 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoPreview, VideoEngine, DEFAULT_ADJUSTMENTS, gradePayload, projectPayload } from '../lib/engine';
-import { codecLabel, duration as formatDuration, resolutionLabel, timecode } from '../lib/format';
+import { codecLabel, resolutionLabel, timecode } from '../lib/format';
+import { logError, logInfo } from '../lib/logger';
 import { colors, radii } from '../theme';
 import Timeline from '../components/Timeline';
 import Inspector from '../components/Inspector';
 import ExportSheet from '../components/ExportSheet';
-import { GhostButton, GradientButton, IconButton } from '../components/UI';
+import { GradientButton, IconButton } from '../components/UI';
 
 export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const wide = width >= 900;
+  // Landscape phone: there is no room for preview + timeline + inspector in a
+  // column, so the inspector moves into a sheet and the timeline gets dense.
+  const short = !wide && height < 520;
+  // Phones: give the preview a fixed 16:9-ish height so the timeline and the
+  // inspector both fit; otherwise the inspector covers the timeline rail.
+  const narrowPreviewHeight = Math.round(Math.min(Math.max(width * 0.6, 200), 320));
 
   const [clips, setClips] = useState([{ start: 0, end: video.duration }]);
   const [selected, setSelected] = useState(0);
@@ -30,6 +38,7 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
   const [thumbs, setThumbs] = useState([]);
   const [notice, setNotice] = useState(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const previewRef = useRef(null);
 
   const outputDuration = useMemo(
@@ -45,17 +54,22 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
 
   useEffect(() => {
     let alive = true;
-    VideoEngine.generateThumbnails(video.uri, 14, 180)
+    // Roughly one frame every 5 s, capped, at 240 px so the rail stays sharp @3x.
+    const count = Math.min(32, Math.max(10, Math.round(video.duration / 5)));
+    VideoEngine.generateThumbnails(video.uri, count, 240)
       .then((list) => {
         if (alive) setThumbs(list);
       })
       .catch((error) => {
-        if (alive) setNotice(error?.message || 'Could not read thumbnails');
+        if (alive) {
+          logError('Thumbnails failed', error?.message || error);
+          setNotice(error?.message || 'Could not read thumbnails');
+        }
       });
     return () => {
       alive = false;
     };
-  }, [video.uri]);
+  }, [video.uri, video.duration]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -79,8 +93,11 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
   }, []);
 
   const splitAtPlayhead = useCallback(() => {
+    // Native drops clips shorter than 0.1 s, so refuse a split that would
+    // create one instead of silently losing a sliver.
+    const margin = Math.max(0.1, 1 / (video.fps || 30));
     const index = clips.findIndex(
-      (clip) => playhead > clip.start + 0.08 && playhead < clip.end - 0.08
+      (clip) => playhead > clip.start + margin && playhead < clip.end - margin
     );
     if (index < 0) {
       setNotice('Move the playhead inside a clip to split');
@@ -96,7 +113,8 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
     );
     setClips(next);
     setSelected(index + 1);
-  }, [clips, playhead]);
+    logInfo('Split at', `${playhead.toFixed(2)}s`, `clip ${index + 1}`);
+  }, [clips, playhead, video.fps]);
 
   const deleteSelected = useCallback(() => {
     if (clips.length <= 1) {
@@ -145,15 +163,38 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
     [onRefreshLuts]
   );
 
+  // Shared by the inline inspector (iPad, portrait phone) and the sheet
+  // (landscape phone), so the two can never drift apart.
+  const inspectorProps = {
+    luts,
+    activeLut,
+    onSelectLut: (lut) => {
+      setActiveLut(lut);
+      setLutIntensity(1);
+    },
+    lutIntensity,
+    onChangeIntensity: setLutIntensity,
+    adjustments,
+    onChangeAdjustment: changeAdjustment,
+    onResetAdjustments: resetGrade,
+    thumbs,
+    onImportLut: importLut,
+    onRemoveLut: removeLut,
+  };
+
   return (
     <SafeAreaView style={styles.root}>
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
           <IconButton icon="chevron-back" size={20} onPress={onClose} />
-          <View style={styles.wordmark}>
-            <Text style={styles.wordmarkText}>VIDEO D4D</Text>
-          </View>
-          <View style={styles.topDivider} />
+          {wide ? (
+            <>
+              <View style={styles.wordmark}>
+                <Text style={styles.wordmarkText}>VIDEO D4D</Text>
+              </View>
+              <View style={styles.topDivider} />
+            </>
+          ) : null}
           <View style={styles.fileBlock}>
             <Text style={styles.fileName} numberOfLines={1}>
               {video.fileName || 'Untitled clip'}
@@ -165,6 +206,9 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
           </View>
         </View>
         <View style={styles.topRight}>
+          {short ? (
+            <IconButton icon="options-outline" size={18} onPress={() => setInspectorOpen(true)} />
+          ) : null}
           <Pressable onPress={resetGrade} style={styles.resetButton} hitSlop={6}>
             <Ionicons name="refresh-outline" size={14} color={colors.muted} />
             <Text style={styles.resetLabel}>Reset</Text>
@@ -179,8 +223,16 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
       </View>
 
       <View style={[styles.body, wide ? styles.bodyWide : styles.bodyNarrow]}>
-        <View style={styles.mainColumn}>
-          <View style={styles.previewPane}>
+        <View
+          style={wide ? styles.mainColumn : short ? styles.mainColumnFill : styles.mainColumnNarrow}
+        >
+          <View
+            style={[
+              styles.previewPane,
+              short && styles.previewPaneShort,
+              !wide && !short && { flex: 0, minHeight: 0, height: narrowPreviewHeight },
+            ]}
+          >
             <VideoPreview
               ref={previewRef}
               style={StyleSheet.absoluteFill}
@@ -242,27 +294,43 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
             onSplit={splitAtPlayhead}
             onDelete={deleteSelected}
             onReset={resetCuts}
+            compact={!wide}
+            dense={short}
           />
         </View>
 
-        <Inspector
-          style={wide ? styles.inspectorWide : styles.inspectorNarrow}
-          luts={luts}
-          activeLut={activeLut}
-          onSelectLut={(lut) => {
-            setActiveLut(lut);
-            setLutIntensity(1);
-          }}
-          lutIntensity={lutIntensity}
-          onChangeIntensity={setLutIntensity}
-          adjustments={adjustments}
-          onChangeAdjustment={changeAdjustment}
-          onResetAdjustments={resetGrade}
-          thumbs={thumbs}
-          onImportLut={importLut}
-          onRemoveLut={removeLut}
-        />
+        {short ? null : (
+          <Inspector
+            {...inspectorProps}
+            style={wide ? styles.inspectorWide : styles.inspectorNarrow}
+          />
+        )}
       </View>
+
+      {short ? (
+        <Modal
+          visible={inspectorOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setInspectorOpen(false)}
+        >
+          <View style={styles.sheetBackdrop}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setInspectorOpen(false)}
+            />
+            <View style={styles.sheet}>
+              <View style={styles.sheetHead}>
+                <View style={styles.sheetHandle} />
+                <Pressable onPress={() => setInspectorOpen(false)} hitSlop={10}>
+                  <Ionicons name="close" size={20} color={colors.muted} />
+                </Pressable>
+              </View>
+              <Inspector {...inspectorProps} style={styles.sheetInspector} />
+            </View>
+          </View>
+        </Modal>
+      ) : null}
 
       <ExportSheet
         visible={exportOpen}
@@ -272,6 +340,7 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
         lut={activeLut}
         lutIntensity={lutIntensity}
         outputDuration={outputDuration}
+        onExportStart={() => setPlaying(false)}
         onClose={() => setExportOpen(false)}
       />
 
@@ -361,11 +430,21 @@ const styles = StyleSheet.create({
   mainColumn: {
     flex: 1,
   },
+  mainColumnNarrow: {
+    flexShrink: 0,
+  },
+  mainColumnFill: {
+    flex: 1,
+  },
   previewPane: {
     flex: 1,
     minHeight: 240,
     backgroundColor: '#000000',
     position: 'relative',
+  },
+  previewPaneShort: {
+    flex: 1,
+    minHeight: 0,
   },
   badgeRow: {
     position: 'absolute',
@@ -434,9 +513,42 @@ const styles = StyleSheet.create({
     borderLeftColor: colors.lineSoft,
   },
   inspectorNarrow: {
-    height: 380,
+    flex: 1,
+    minHeight: 220,
     borderTopWidth: 1,
     borderTopColor: colors.lineSoft,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(3,4,6,0.6)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    height: '64%',
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radii.xl,
+    borderTopRightRadius: radii.xl,
+    borderTopWidth: 1,
+    borderColor: colors.line,
+    overflow: 'hidden',
+  },
+  sheetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.lineSoft,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.line,
+  },
+  sheetInspector: {
+    flex: 1,
   },
   toast: {
     position: 'absolute',
