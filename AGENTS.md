@@ -39,3 +39,18 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## This project (Video D4D)
+
+- Plain JavaScript, no TypeScript: `npx expo lint` is the quality gate. There is no `tsc` step.
+- Not Expo Router: one `App.js` plus screens in `src/screens/`, components in `src/components/`.
+- The editor engine is native Swift in `modules/video-engine` (Core Image + AVFoundation).
+  Swift changes require a new EAS build; JS-only changes can ship with `eas update`.
+- CI is `.github/workflows/ci.yml`: `npm ci`, `expo-doctor`, `expo lint`, and an iOS JS bundle.
+- EAS auth on the ProBook: `set -a && . ~/.config/videoda4d/expo.env && set +a` (EXPO_TOKEN).
+  Never echo the token.
+- Builds: `eas build --platform ios --profile production --no-wait` runs unattended.
+  `--auto-submit --non-interactive` hangs — submit separately with
+  `eas submit --platform ios --id <build-id>`.
+- Git: push over SSH (`git push git@github.com:PapiSlim254/video-da4d.git main`). The `gh`
+  OAuth token has no `workflow` scope, so HTTPS pushes that add `.github/workflows/*` fail.

@@ -187,7 +187,7 @@ enum VideoTools {
         // An audio track can be shorter than the video clip (or start late).
         // Inserting the video range verbatim would throw and fail the whole
         // export, so insert the overlap and keep it in sync.
-        let overlap = CMTimeRangeGetIntersection(range, audio.timeRange)
+        let overlap = CMTimeRangeGetIntersection(range, otherRange: audio.timeRange)
         guard overlap.duration > .zero else { continue }
         let insertAt = CMTimeAdd(cursor, CMTimeSubtract(overlap.start, range.start))
         try? audioTracks[index].insertTimeRange(overlap, of: audio, at: insertAt)
