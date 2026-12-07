@@ -46,7 +46,9 @@
       ],
       "expo-font"
     ],
-    "runtimeVersion": "1.0.0-ios54",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
     "updates": {
       "enabled": true,
       "url": "https://u.expo.dev/f4f21ff6-5adc-4655-9721-b9af831b7fec",

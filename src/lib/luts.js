@@ -22,7 +22,7 @@ export async function ensureBuiltinLUTs() {
   let existing = [];
   try {
     existing = await VideoEngine.listLUTs();
-  } catch (error) {
+  } catch {
     existing = [];
   }
 

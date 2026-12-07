@@ -87,6 +87,19 @@ public class VideoEngineModule: Module {
       }
     }
 
+    AsyncFunction("cleanupCaches") { (promise: Promise) in
+      VideoTools.cleanupCaches()
+      promise.resolve(nil)
+    }
+
+    AsyncFunction("appendLog") { (line: String) in
+      VideoTools.appendLog(line)
+    }
+
+    AsyncFunction("logPath") { (promise: Promise) in
+      promise.resolve(VideoTools.logPath())
+    }
+
     Function("cancelExport") { () -> Bool in
       return ExportSessionBox.shared.cancel()
     }

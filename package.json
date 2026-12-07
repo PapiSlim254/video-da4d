@@ -6,6 +6,8 @@
     "start": "expo start",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "lint": "expo lint",
+    "doctor": "expo-doctor",
     "luts": "node scripts/generate-luts.mjs",
     "icon": "python3 scripts/generate-icon.py"
   },
@@ -26,6 +28,8 @@
   },
   "private": true,
   "devDependencies": {
-    "babel-preset-expo": "~54.0.0"
+    "babel-preset-expo": "~54.0.0",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~10.0.0"
   }
 }

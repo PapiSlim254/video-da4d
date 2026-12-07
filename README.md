@@ -1,7 +1,7 @@
 # Video D4D
 
-An iPad video editor for **LUTs, colour adjustments, cuts and trims** — built with
-Expo (SDK 54) and a purpose-written native Swift engine.
+An iPad and iPhone video editor for **LUTs, colour adjustments, cuts and trims** —
+built with Expo (SDK 54) and a purpose-written native Swift engine.
 
 The heavy lifting is native: Core Image grades every frame in real time for the
 preview, and the same pipeline renders the final export with AVFoundation.
@@ -26,6 +26,9 @@ src/screens/EditorScreen.js    editor layout, grade + timeline state
 src/components/Timeline.js     thumbnail rail, playhead, trim handles, cut tools
 src/components/Inspector.js    LUT grid (live thumbnails) + adjustment sliders
 src/components/ExportSheet.js  resolution/codec options, progress, Photos save
+src/lib/photos.js              HEVC-safe Photos save (createAssetAsync first)
+src/lib/logger.js              on-device log -> Documents/Logs/video-d4d.log
+src/components/ErrorBoundary.js crash screen with retry + log pointer
 src/lib/engine.js              JS bridge to the native module
 modules/video-engine/ios/      the native engine
   LUT.swift                    .cube parser -> CIColorCube data, on-device library
@@ -51,9 +54,9 @@ node scripts/generate-luts.mjs   # regenerate the built-in LUTs
 python3 scripts/generate-icon.py  # regenerate the app icon
 ```
 
-There is no Mac in the loop for CI: `.github/workflows/ios-compile.yml` builds the
-generated Xcode workspace on a macOS runner to catch Swift/API errors without
-spending an EAS build.
+CI runs on GitHub Actions (`.github/workflows/ci.yml`) on every push: `npm ci`,
+`expo-doctor` and `expo lint`. The Swift side still needs an EAS build to compile —
+there is no Mac in the loop.
 
 ## Build & TestFlight
 
@@ -70,4 +73,7 @@ HOLDINGS LTD).
 - LUTs must be 3D `.cube` files (1D LUTs are rejected with a clear error).
 - AVFoundation-supported codecs only; containers it cannot decode (e.g. MKV) are
   rejected at import.
-- Timeline UI is iPad-first; iPhone works but the inspector becomes a bottom panel.
+- One source clip per project; cuts are kept ranges of that clip.
+- HDR sources are processed in SDR (LUTs are sRGB). HDR pass-through is not implemented.
+- Timeline UI is iPad-first. iPhone portrait uses a bottom panel; in landscape the
+  inspector becomes a sheet and the timeline goes compact.

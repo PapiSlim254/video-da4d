@@ -184,7 +184,13 @@ enum VideoTools {
       let range = CMTimeRange(start: start, end: end)
       try videoTrack.insertTimeRange(range, of: sourceVideo, at: cursor)
       for (index, audio) in audioSources.enumerated() where index < audioTracks.count {
-        try audioTracks[index].insertTimeRange(range, of: audio, at: cursor)
+        // An audio track can be shorter than the video clip (or start late).
+        // Inserting the video range verbatim would throw and fail the whole
+        // export, so insert the overlap and keep it in sync.
+        let overlap = CMTimeRangeGetIntersection(range, audio.timeRange)
+        guard overlap.duration > .zero else { continue }
+        let insertAt = CMTimeAdd(cursor, CMTimeSubtract(overlap.start, range.start))
+        try? audioTracks[index].insertTimeRange(overlap, of: audio, at: insertAt)
       }
       cursor = CMTimeAdd(cursor, range.duration)
     }
@@ -195,28 +201,59 @@ enum VideoTools {
     return (composition, finalMap, fps)
   }
 
+  /// The exact pixel size the export will produce. Both the video composition
+  /// and the export result use this, so the UI can never report the source size
+  /// for a scaled export.
+  static func targetSize(for composition: AVAsset, maxDimension: CGFloat?) -> CGSize {
+    let track = composition.tracks(withMediaType: .video).first
+    var size = track.map { orientedSize(of: $0) } ?? CGSize(width: 1920, height: 1080)
+    if let maxDimension, max(size.width, size.height) > maxDimension {
+      let scale = maxDimension / max(size.width, size.height)
+      size = CGSize(width: size.width * scale, height: size.height * scale)
+    }
+    // H.264/HEVC want even dimensions.
+    size.width = max(2, (size.width / 2).rounded() * 2)
+    size.height = max(2, (size.height / 2).rounded() * 2)
+    return size
+  }
+
+  /// Fits a frame into the output canvas. AVFoundation may hand the CI handler
+  /// a frame already at render size or at source size depending on the asset;
+  /// normalising here makes a 1080p export a downscale in every case instead of
+  /// relying on the compositor to scale an oversized frame (which crops).
+  static func fit(_ image: CIImage, into size: CGSize) -> CIImage {
+    let extent = image.extent
+    guard extent.width > 0, extent.height > 0 else { return image }
+    if abs(extent.width - size.width) < 1, abs(extent.height - size.height) < 1 {
+      return image.cropped(to: CGRect(origin: .zero, size: size))
+    }
+    let scale = min(size.width / extent.width, size.height / extent.height)
+    let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    let scaledExtent = scaled.extent
+    let dx = (size.width - scaledExtent.width) / 2 - scaledExtent.minX
+    let dy = (size.height - scaledExtent.height) / 2 - scaledExtent.minY
+    let moved = scaled.transformed(by: CGAffineTransform(translationX: dx, y: dy))
+    return moved.cropped(to: CGRect(origin: .zero, size: size))
+  }
+
   static func videoComposition(
     for composition: AVAsset,
     fps: Float,
     maxDimension: CGFloat?,
     grade: GradeSettings
   ) -> AVMutableVideoComposition {
+    let size = targetSize(for: composition, maxDimension: maxDimension)
+    let canvas = CGRect(origin: .zero, size: size)
+
     let videoComposition = AVMutableVideoComposition(asset: composition) { request in
       let source = request.sourceImage
-      let graded = grade.apply(to: source.clampedToExtent())
-      request.finish(with: graded.cropped(to: source.extent), context: VideoTools.imageContext)
+      let fitted = VideoTools.fit(source, into: size)
+      let graded = grade.apply(to: fitted.clampedToExtent())
+      request.finish(with: graded.cropped(to: canvas), context: VideoTools.imageContext)
     }
 
-    let track = composition.tracks(withMediaType: .video).first
-    var size = track.map { orientedSize(of: $0) } ?? videoComposition.renderSize
-    if let maxDimension, max(size.width, size.height) > maxDimension {
-      let scale = maxDimension / max(size.width, size.height)
-      size = CGSize(width: size.width * scale, height: size.height * scale)
-    }
-    size.width = max(2, (size.width / 2).rounded() * 2)
-    size.height = max(2, (size.height / 2).rounded() * 2)
     videoComposition.renderSize = size
-    videoComposition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps.rounded()))
+    videoComposition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps.rounded())))
     return videoComposition
   }
 
@@ -294,6 +331,19 @@ enum VideoTools {
   // MARK: - LUT preview
 
   static func renderLUTPreview(lutPath: String, imageUri: String, maxSize: CGFloat) throws -> String {
+    let directory = try cacheDirectory("LUTPreviews")
+    // Stable key: Swift's Hasher is seeded per process, so the old key changed
+    // on every launch — previews were re-rendered and never reused. FNV-1a over
+    // lut + source frame is deterministic, which also lets us reuse the file.
+    let key = stableKey("\(lutPath)|\(imageUri)|\(Int(maxSize))")
+    let file = directory.appendingPathComponent("lut-\(key).jpg")
+
+    if let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+       values.isRegularFile == true,
+       (values.fileSize ?? 0) > 0 {
+      return file.absoluteString
+    }
+
     guard let lut = LUTLibrary.shared.load(path: lutPath) else {
       throw VideoEngineError.lutNotFound
     }
@@ -315,10 +365,19 @@ enum VideoTools {
       throw VideoEngineError.thumbnailFailed("Could not render LUT preview")
     }
 
-    let directory = try cacheDirectory("LUTPreviews")
-    let file = directory.appendingPathComponent("lut-\(abs(lutPath.hashValue))-\(Int(maxSize)).jpg")
     try data.write(to: file)
     return file.absoluteString
+  }
+
+  /// Deterministic 64-bit hash (FNV-1a). Used for cache file names that must
+  /// survive app launches.
+  static func stableKey(_ text: String) -> String {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in text.utf8 {
+      hash ^= UInt64(byte)
+      hash = hash &* 0x0000_0100_0000_01b3
+    }
+    return String(hash, radix: 16)
   }
 
   // MARK: - Export
@@ -344,6 +403,7 @@ enum VideoTools {
     )
 
     let maxDimension = options.maxDimension.flatMap { $0 > 0 ? CGFloat($0) : nil }
+    let outputSize = targetSize(for: composition, maxDimension: maxDimension)
     let videoComposition = videoComposition(
       for: composition,
       fps: fps,
@@ -371,6 +431,17 @@ enum VideoTools {
     let box = ExportSessionBox.shared
     box.begin(session)
     defer { box.finish() }
+
+    // Keep the render alive if the user locks the screen or switches apps; a
+    // 4K export can easily outlast the ~30 s iOS gives us in the background.
+    let backgroundTask = await MainActor.run {
+      UIApplication.shared.beginBackgroundTask(withName: "VideoD4DExport")
+    }
+    defer {
+      if backgroundTask != .invalid {
+        Task { await MainActor.run { UIApplication.shared.endBackgroundTask(backgroundTask) } }
+      }
+    }
 
     let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
     timer.schedule(deadline: .now() + 0.15, repeating: 0.2)
@@ -400,16 +471,77 @@ enum VideoTools {
     }
 
     let values = try? outputURL.resourceValues(forKeys: [.fileSizeKey])
-    let track = composition.tracks(withMediaType: .video).first
-    let size = track.map { orientedSize(of: $0) } ?? .zero
 
     return [
       "uri": outputURL.absoluteString,
-      "width": Int(size.width.rounded()),
-      "height": Int(size.height.rounded()),
+      "width": Int(outputSize.width),
+      "height": Int(outputSize.height),
       "duration": map.outputDuration,
       "size": values?.fileSize ?? 0,
       "codec": wantsH264 ? "H.264" : "HEVC"
     ]
+  }
+
+  // MARK: - Housekeeping
+
+  /// Deletes exports and preview renders the user no longer needs. Thumbnails
+  /// are regenerated on every import, so they can always go.
+  static func cleanupCaches(maxAge: TimeInterval = 3 * 24 * 60 * 60) {
+    let cutoff = Date().addingTimeInterval(-maxAge)
+    let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    for name in ["Exports", "LUTPreviews", "Thumbnails"] {
+      let directory = caches.appendingPathComponent(name, isDirectory: true)
+      guard let files = try? FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+      ) else { continue }
+      for file in files {
+        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
+        let modified = values?.contentModificationDate ?? .distantPast
+        if modified < cutoff {
+          try? FileManager.default.removeItem(at: file)
+        }
+      }
+    }
+  }
+
+  /// On-device log. Lives in Documents/Logs so it is visible in the Files app
+  /// (`UIFileSharingEnabled` is on) — that is how a TestFlight tester can send
+  /// us a crash without a Mac in the loop.
+  static func logFile(createIfNeeded: Bool) throws -> URL {
+    let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let directory = documents.appendingPathComponent("Logs", isDirectory: true)
+    if createIfNeeded && !FileManager.default.fileExists(atPath: directory.path) {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    return directory.appendingPathComponent("video-d4d.log")
+  }
+
+  static func appendLog(_ line: String) {
+    guard let file = try? logFile(createIfNeeded: true) else { return }
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    guard let data = "[\(stamp)] \(line)\n".data(using: .utf8) else { return }
+
+    let manager = FileManager.default
+    if let attributes = try? manager.attributesOfItem(atPath: file.path),
+       let size = attributes[.size] as? NSNumber,
+       size.intValue > 256 * 1024 {
+      let previous = file.deletingLastPathComponent().appendingPathComponent("video-d4d.previous.log")
+      try? manager.removeItem(at: previous)
+      try? manager.moveItem(at: file, to: previous)
+    }
+
+    if let handle = try? FileHandle(forWritingTo: file) {
+      handle.seekToEndOfFile()
+      handle.write(data)
+      try? handle.close()
+    } else {
+      try? data.write(to: file, options: .atomic)
+    }
+  }
+
+  static func logPath() -> String {
+    (try? logFile(createIfNeeded: false).absoluteString) ?? ""
   }
 }
