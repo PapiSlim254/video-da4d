@@ -1,33 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Alert,
-  Modal,
-  Pressable,
-  SafeAreaView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Alert, SafeAreaView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { VideoPreview, VideoEngine, DEFAULT_ADJUSTMENTS, gradePayload, projectPayload } from '../lib/engine';
-import { codecLabel, resolutionLabel, timecode } from '../lib/format';
+import { codecLabel } from '../lib/format';
 import { logError, logInfo } from '../lib/logger';
 import { colors, radii } from '../theme';
-import Timeline from '../components/Timeline';
-import Inspector from '../components/Inspector';
 import ExportSheet from '../components/ExportSheet';
-import { GradientButton, IconButton } from '../components/UI';
+import {
+  EditorZone,
+  PreviewInfoStrip,
+  TopBar,
+  TransportRow,
+} from '../components/EditorChrome';
+import ToolPanel from '../components/ToolPanel';
+import ToolTabs, { notInBuild } from '../components/ToolTabs';
+import { useLookPreviews } from '../components/LooksPanel';
 
 export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
   const { width, height } = useWindowDimensions();
   const wide = width >= 900;
-  // Landscape phone: there is no room for preview + timeline + inspector in a
-  // column, so the inspector moves into a sheet and the timeline gets dense.
+  // Landscape phone: there is no room for preview + timeline + tools in a
+  // column, so the tools move into a right-hand column and the strip gets dense.
   const short = !wide && height < 520;
-  // Phones: give the preview a fixed 16:9-ish height so the timeline and the
-  // inspector both fit; otherwise the inspector covers the timeline rail.
-  const narrowPreviewHeight = Math.round(Math.min(Math.max(width * 0.6, 200), 320));
+  // iPad and landscape phone keep the side-by-side arrangement (preview left,
+  // tools right); portrait phone gets the one-column editor layout.
+  const sideBySide = wide || short;
+  const sideWidth = wide ? 356 : Math.round(Math.min(340, Math.max(280, width * 0.4)));
+  // Portrait tool sheet never takes more than ~38 % of the screen, so the
+  // preview and the strip always stay on screen.
+  const panelMaxHeight = Math.round(height * 0.38);
 
   const [clips, setClips] = useState([{ start: 0, end: video.duration }]);
   const [selected, setSelected] = useState(0);
@@ -40,7 +40,9 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
   const [thumbs, setThumbs] = useState([]);
   const [notice, setNotice] = useState(null);
   const [exportOpen, setExportOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  // Which tool panel is open (null = none). Starts on Filters where there is
+  // a permanent tools column, so the looks are one glance away like before.
+  const [activeTab, setActiveTab] = useState(sideBySide ? 'filters' : null);
   const previewRef = useRef(null);
 
   // Say it once, at import: HDR and spatial clips are edited and delivered as
@@ -109,6 +111,7 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
 
   const showClipInfo = useCallback(() => {
     const lines = [
+      `File: ${video.fileName || 'Untitled clip'}`,
       `Codec: ${codecLabel(video.codec)}`,
       `Size: ${video.width}×${video.height}${video.rotation ? ` (${video.rotation}°)` : ''}`,
       `Frame rate: ${Math.round(video.fps || 0)} fps${video.highFrameRate ? ' (high frame rate)' : ''}`,
@@ -192,80 +195,67 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
     [onRefreshLuts]
   );
 
-  // Shared by the inline inspector (iPad, portrait phone) and the sheet
-  // (landscape phone), so the two can never drift apart.
-  const inspectorProps = {
-    luts,
-    activeLut,
-    onSelectLut: (lut) => {
-      setActiveLut(lut);
-      setLutIntensity(1);
+  const toggleMute = useCallback(() => setMuted((value) => !value), []);
+  const togglePlay = useCallback(() => setPlaying((value) => !value), []);
+  const openExport = useCallback(() => setExportOpen(true), []);
+  const closePanel = useCallback(() => setActiveTab(null), []);
+  // There is no multi-clip import path in this build (the project is one
+  // source file with cut ranges), so the strip's `+` is disabled and says so.
+  const addClips = useCallback(() => setNotice(notInBuild('Adding clips')), []);
+
+  const { previews, sourceImage } = useLookPreviews(luts, thumbs);
+
+  // Everything the tool panel renders, shared by the portrait sheet and the
+  // landscape column so the two can never drift apart.
+  const panelProps = {
+    onNotice: setNotice,
+    onClose: closePanel,
+    edit: {
+      clips,
+      outputDuration,
+      onSplit: splitAtPlayhead,
+      onDelete: deleteSelected,
+      onResetCuts: resetCuts,
+      onResetGrade: resetGrade,
     },
-    lutIntensity,
-    onChangeIntensity: setLutIntensity,
-    adjustments,
-    onChangeAdjustment: changeAdjustment,
-    onResetAdjustments: resetGrade,
-    thumbs,
-    onImportLut: importLut,
-    onRemoveLut: removeLut,
+    audio: {
+      muted,
+      hasAudio: !!video.hasAudio,
+      audioTracks: video.audioTracks ?? (video.hasAudio ? 1 : 0),
+      onToggleMute: toggleMute,
+    },
+    looks: {
+      luts,
+      activeLut,
+      onSelectLut: (lut) => {
+        setActiveLut(lut);
+        setLutIntensity(1);
+      },
+      lutIntensity,
+      onChangeIntensity: setLutIntensity,
+      previews,
+      sourceImage,
+      onImportLut: importLut,
+      onRemoveLut: removeLut,
+    },
+    adjust: {
+      adjustments,
+      onChangeAdjustment: changeAdjustment,
+      onResetAdjustments: resetGrade,
+    },
   };
+
+  const tabs = (
+    <ToolTabs activeTab={activeTab} onChange={setActiveTab} onDisabled={setNotice} />
+  );
 
   return (
     <SafeAreaView style={styles.root}>
-      <View style={styles.topBar}>
-        <View style={styles.topLeft}>
-          <IconButton icon="chevron-back" size={20} onPress={onClose} />
-          {wide ? (
-            <>
-              <View style={styles.wordmark}>
-                <Text style={styles.wordmarkText}>VIDEO D4D</Text>
-              </View>
-              <View style={styles.topDivider} />
-            </>
-          ) : null}
-          <Pressable
-            style={styles.fileBlock}
-            onLongPress={showClipInfo}
-            delayLongPress={400}
-          >
-            <Text style={styles.fileName} numberOfLines={1}>
-              {video.fileName || 'Untitled clip'}
-            </Text>
-            <Text style={styles.fileMeta} numberOfLines={1}>
-              {resolutionLabel(video.width, video.height)} · {codecLabel(video.codec)}
-              {video.fps ? ` · ${Math.round(video.fps)} fps` : ''}
-            </Text>
-          </Pressable>
-        </View>
-        <View style={styles.topRight}>
-          {short ? (
-            <IconButton icon="options-outline" size={18} onPress={() => setInspectorOpen(true)} />
-          ) : null}
-          <Pressable onPress={resetGrade} style={styles.resetButton} hitSlop={6}>
-            <Ionicons name="refresh-outline" size={14} color={colors.muted} />
-            <Text style={styles.resetLabel}>Reset</Text>
-          </Pressable>
-          <GradientButton
-            label="Export"
-            icon="arrow-up-outline"
-            onPress={() => setExportOpen(true)}
-            compact
-          />
-        </View>
-      </View>
+      <TopBar onClose={onClose} onExport={openExport} compact={short} />
 
-      <View style={[styles.body, wide ? styles.bodyWide : styles.bodyNarrow]}>
-        <View
-          style={wide ? styles.mainColumn : short ? styles.mainColumnFill : styles.mainColumnNarrow}
-        >
-          <View
-            style={[
-              styles.previewPane,
-              short && styles.previewPaneShort,
-              !wide && !short && { flex: 0, minHeight: 0, height: narrowPreviewHeight },
-            ]}
-          >
+      <View style={[styles.body, sideBySide && styles.bodySide]}>
+        <View style={styles.mainColumn}>
+          <View style={[styles.previewPane, short && styles.previewPaneShort]}>
             <VideoPreview
               ref={previewRef}
               style={StyleSheet.absoluteFill}
@@ -277,118 +267,61 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
               onPlaybackState={handlePlaybackState}
               onError={(event) => setNotice(event?.nativeEvent?.message || 'Preview error')}
             />
-
-            <View style={styles.badgeRow} pointerEvents="none">
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  {resolutionLabel(video.width, video.height)}
-                </Text>
+            <PreviewInfoStrip video={video} activeLut={activeLut} onShowDetails={showClipInfo} />
+            {notice ? (
+              <View style={styles.toast} pointerEvents="none">
+                <Text style={styles.toastText}>{notice}</Text>
               </View>
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{codecLabel(video.codec)}</Text>
-              </View>
-              {video.hdr ? (
-                <View style={[styles.badge, styles.badgeWarn]}>
-                  <Ionicons name="sunny-outline" size={10} color={colors.teal} />
-                  <Text style={[styles.badgeText, { color: colors.teal }]}>HDR→SDR</Text>
-                </View>
-              ) : null}
-              {video.stereo ? (
-                <View style={[styles.badge, styles.badgeWarn]}>
-                  <Ionicons name="glasses-outline" size={10} color={colors.teal} />
-                  <Text style={[styles.badgeText, { color: colors.teal }]}>3D→2D</Text>
-                </View>
-              ) : null}
-              {activeLut ? (
-                <View style={[styles.badge, styles.badgeLook]}>
-                  <Ionicons name="color-palette" size={10} color={colors.accent} />
-                  <Text style={[styles.badgeText, { color: colors.accent }]}>
-                    {activeLut.name}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.transport}>
-              <Pressable
-                onPress={() => setMuted((value) => !value)}
-                style={({ pressed }) => [styles.speaker, pressed && { opacity: 0.7 }]}
-                hitSlop={8}
-                accessibilityLabel={muted ? 'Unmute preview' : 'Mute preview'}
-              >
-                <Ionicons
-                  name={muted || !video.hasAudio ? 'volume-mute' : 'volume-high'}
-                  size={16}
-                  color={video.hasAudio ? colors.text : colors.faint}
-                />
-              </Pressable>
-              <Pressable
-                onPress={() => setPlaying((value) => !value)}
-                style={({ pressed }) => [styles.playButton, pressed && { opacity: 0.8 }]}
-              >
-                <Ionicons
-                  name={playing ? 'pause' : 'play'}
-                  size={20}
-                  color="#140A02"
-                  style={playing ? undefined : { marginLeft: 2 }}
-                />
-              </Pressable>
-              <Text style={styles.timecode}>
-                {timecode(playhead)} <Text style={styles.timecodeDim}>/ {timecode(outputDuration)}</Text>
-              </Text>
-            </View>
+            ) : null}
           </View>
 
-          <Timeline
-            duration={video.duration}
-            fps={video.fps}
+          <TransportRow
+            playing={playing}
+            onTogglePlay={togglePlay}
+            muted={muted}
+            hasAudio={!!video.hasAudio}
+            onToggleMute={toggleMute}
+            onNotice={setNotice}
+            compact={short}
+          />
+
+          <EditorZone
+            video={video}
             clips={clips}
-            thumbnails={thumbs}
+            thumbs={thumbs}
             playhead={playhead}
-            selectedIndex={selected}
+            outputDuration={outputDuration}
+            selected={selected}
             onScrub={seek}
             onSelect={setSelected}
             onChangeClips={setClips}
-            onSplit={splitAtPlayhead}
-            onDelete={deleteSelected}
-            onReset={resetCuts}
-            compact={!wide}
+            onAddClips={addClips}
+            muted={muted}
+            onToggleMute={toggleMute}
+            onNotice={setNotice}
             dense={short}
+            // Lanes need vertical room: hidden on landscape phones and while a
+            // portrait tool sheet is open.
+            showTracks={wide || (!short && !activeTab)}
           />
         </View>
 
-        {short ? null : (
-          <Inspector
-            {...inspectorProps}
-            style={wide ? styles.inspectorWide : styles.inspectorNarrow}
-          />
-        )}
+        {sideBySide ? (
+          <View style={[styles.sideColumn, { width: sideWidth }]}>
+            <ToolPanel tab={activeTab} embedded {...panelProps} />
+            {tabs}
+          </View>
+        ) : null}
       </View>
 
-      {short ? (
-        <Modal
-          visible={inspectorOpen}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setInspectorOpen(false)}
-        >
-          <View style={styles.sheetBackdrop}>
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={() => setInspectorOpen(false)}
-            />
-            <View style={styles.sheet}>
-              <View style={styles.sheetHead}>
-                <View style={styles.sheetHandle} />
-                <Pressable onPress={() => setInspectorOpen(false)} hitSlop={10}>
-                  <Ionicons name="close" size={20} color={colors.muted} />
-                </Pressable>
-              </View>
-              <Inspector {...inspectorProps} style={styles.sheetInspector} />
-            </View>
-          </View>
-        </Modal>
-      ) : null}
+      {sideBySide ? null : (
+        <>
+          {activeTab ? (
+            <ToolPanel tab={activeTab} maxHeight={panelMaxHeight} {...panelProps} />
+          ) : null}
+          {tabs}
+        </>
+      )}
 
       <ExportSheet
         visible={exportOpen}
@@ -401,12 +334,6 @@ export default function EditorScreen({ video, luts, onClose, onRefreshLuts }) {
         onExportStart={() => setPlaying(false)}
         onClose={() => setExportOpen(false)}
       />
-
-      {notice ? (
-        <View style={styles.toast} pointerEvents="none">
-          <Text style={styles.toastText}>{notice}</Text>
-        </View>
-      ) : null}
     </SafeAreaView>
   );
 }
@@ -416,210 +343,37 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
   },
-  topBar: {
-    height: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.lineSoft,
-  },
-  topLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flexShrink: 1,
-  },
-  wordmark: {
-    paddingHorizontal: 2,
-  },
-  wordmarkText: {
-    color: colors.text,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 2,
-  },
-  topDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: colors.line,
-  },
-  fileBlock: {
-    flexShrink: 1,
-  },
-  fileName: {
-    color: colors.text,
-    fontSize: 13,
-    fontWeight: '700',
-    maxWidth: 320,
-  },
-  fileMeta: {
-    color: colors.faint,
-    fontSize: 10,
-    marginTop: 1,
-    letterSpacing: 0.2,
-  },
-  topRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  resetButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  resetLabel: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
   body: {
     flex: 1,
-  },
-  bodyWide: {
-    flexDirection: 'row',
-  },
-  bodyNarrow: {
     flexDirection: 'column',
+  },
+  bodySide: {
+    flexDirection: 'row',
   },
   mainColumn: {
     flex: 1,
   },
-  mainColumnNarrow: {
-    flexShrink: 0,
-  },
-  mainColumnFill: {
-    flex: 1,
-  },
   previewPane: {
+    // Takes whatever the transport and editor zone leave; the native player
+    // letterboxes (aspect-fit), so the picture keeps its aspect ratio.
     flex: 1,
-    minHeight: 240,
-    backgroundColor: '#000000',
-    position: 'relative',
-  },
-  previewPaneShort: {
-    flex: 1,
-    minHeight: 0,
-  },
-  badgeRow: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    flexDirection: 'row',
-    gap: 6,
-  },
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radii.sm,
-    backgroundColor: 'rgba(6,8,10,0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.09)',
-  },
-  badgeLook: {
-    borderColor: 'rgba(255,158,61,0.4)',
-    backgroundColor: 'rgba(20,12,4,0.7)',
-  },
-  badgeWarn: {
-    borderColor: 'rgba(70,215,196,0.35)',
-    backgroundColor: 'rgba(8,26,24,0.7)',
-  },
-  badgeText: {
-    color: '#DCE3EB',
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  transport: {
-    position: 'absolute',
-    bottom: 14,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(8,10,13,0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  playButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  speaker: {
-    paddingHorizontal: 4,
-    paddingVertical: 8,
-  },
-  timecode: {
-    color: colors.text,
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    paddingRight: 6,
-  },
-  timecodeDim: {
-    color: colors.faint,
-    fontWeight: '500',
-  },
-  inspectorWide: {
-    width: 356,
-    borderLeftWidth: 1,
-    borderLeftColor: colors.lineSoft,
-  },
-  inspectorNarrow: {
-    flex: 1,
-    minHeight: 220,
-    borderTopWidth: 1,
-    borderTopColor: colors.lineSoft,
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(3,4,6,0.6)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    height: '64%',
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
-    borderTopWidth: 1,
-    borderColor: colors.line,
+    minHeight: 120,
+    backgroundColor: colors.black,
     overflow: 'hidden',
   },
-  sheetHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.lineSoft,
+  previewPaneShort: {
+    minHeight: 0,
   },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.line,
-  },
-  sheetInspector: {
-    flex: 1,
+  sideColumn: {
+    borderLeftWidth: 1,
+    borderLeftColor: colors.lineSoft,
+    backgroundColor: colors.surface,
   },
   toast: {
     position: 'absolute',
-    bottom: 210,
+    top: 10,
     alignSelf: 'center',
+    maxWidth: '90%',
     backgroundColor: 'rgba(20,24,30,0.95)',
     borderWidth: 1,
     borderColor: colors.line,
@@ -631,5 +385,6 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 12,
     fontWeight: '600',
+    textAlign: 'center',
   },
 });

@@ -13,7 +13,14 @@ export const colors = {
   teal: '#46D7C4',
   danger: '#FF5D5D',
   black: '#000000',
+  // Ink on accent-filled surfaces (Export pill, play button, check marks).
+  onAccent: '#1A0E02',
+  // Translucent scrim behind pills that sit over the video.
+  scrim: 'rgba(6,8,10,0.65)',
 };
+
+// Shared opacity for controls with no feature behind them in this build.
+export const disabledOpacity = 0.5;
 
 export const radii = {
   sm: 8,

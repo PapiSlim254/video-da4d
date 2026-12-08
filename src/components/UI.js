@@ -5,11 +5,24 @@ import { Ionicons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
 import { colors, radii } from '../theme';
 
-export function GradientButton({ label, icon, onPress, disabled, style, compact }) {
+export function GradientButton({
+  label,
+  icon,
+  onPress,
+  disabled,
+  style,
+  compact,
+  hitSlop,
+  accessibilityLabel,
+}) {
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      hitSlop={hitSlop}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label}
+      accessibilityState={{ disabled: !!disabled }}
       style={({ pressed }) => [
         styles.gradientPress,
         style,

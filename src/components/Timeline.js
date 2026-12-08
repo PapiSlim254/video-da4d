@@ -1,28 +1,37 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../theme';
+import { colors, disabledOpacity, radii } from '../theme';
 import { clamp, duration as formatDuration, snapFrame, timecode } from '../lib/format';
 
 const RAIL_PAD = 14;
-const RULER_H = 20;
-const RAIL_H = 84;
+// Room on the right of the strip for the pinned `+` button, kept clear of the
+// end trim handle so the two never overlap.
+const ADD_ZONE = 74;
+const RULER_H = 22;
+const RAIL_H = 64;
+const HANDLE_W = 36;
 
-function Tool({ icon, label, onPress, disabled }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [
-        styles.tool,
-        (pressed || disabled) && { opacity: disabled ? 0.3 : 0.6 },
-      ]}
-    >
-      <Ionicons name={icon} size={13} color={colors.text} />
-      <Text style={styles.toolLabel}>{label}</Text>
-    </Pressable>
-  );
+/** Heights the editor zone uses to line the left rail up with the strip. */
+export function timelineMetrics(dense) {
+  return {
+    rulerHeight: dense ? 18 : RULER_H,
+    railHeight: dense ? 52 : RAIL_H,
+  };
 }
+
+/** 00:14 — the ruler's labels. */
+function mmss(seconds) {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const minutes = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+// Labels every 2 s; longer clips step up so labels never collide on a strip
+// that always shows the whole clip.
+const TICK_STEPS = [2, 4, 10, 20, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const MIN_LABEL_GAP = 46;
 
 export default function Timeline({
   duration,
@@ -34,10 +43,8 @@ export default function Timeline({
   onScrub,
   onSelect,
   onChangeClips,
-  onSplit,
-  onDelete,
-  onReset,
-  compact = false,
+  onAdd,
+  addDisabled = false,
   dense = false,
 }) {
   const [width, setWidth] = useState(0);
@@ -53,13 +60,13 @@ export default function Timeline({
   durationRef.current = duration;
   onScrubRef.current = onScrub;
 
-  const trackWidth = Math.max(1, width - RAIL_PAD * 2);
+  const padRight = onAdd ? ADD_ZONE : RAIL_PAD;
+  const trackWidth = Math.max(1, width - RAIL_PAD - padRight);
   const safeDuration = Math.max(duration || 0, 0.001);
   // Landscape phones get a shorter rail so the preview keeps usable height.
-  const railHeight = dense ? 56 : RAIL_H;
-  const rulerHeight = dense ? 16 : RULER_H;
-  const thumbWidth = dense ? 56 : 68;
-  const thumbHeight = railHeight - (dense ? 8 : 12);
+  const { railHeight, rulerHeight } = timelineMetrics(dense);
+  const thumbHeight = railHeight - 8;
+  const thumbWidth = Math.round(thumbHeight * 1.2);
 
   const timeToX = useCallback(
     (time) => RAIL_PAD + (clamp(time, 0, duration) / safeDuration) * trackWidth,
@@ -173,50 +180,39 @@ export default function Timeline({
   }, [shown, duration]);
 
   const ticks = useMemo(() => {
-    const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
-    const step = steps.find((candidate) => duration / candidate <= 9) || 900;
+    const step =
+      TICK_STEPS.find((candidate) => (candidate / safeDuration) * trackWidth >= MIN_LABEL_GAP) ||
+      TICK_STEPS[TICK_STEPS.length - 1];
     const list = [];
     for (let t = 0; t <= duration + 0.001; t += step) list.push(t);
-    return list;
-  }, [duration]);
-
-  const outputDuration = shown.reduce((sum, clip) => sum + (clip.end - clip.start), 0);
+    return { step, list };
+  }, [duration, safeDuration, trackWidth]);
 
   return (
     <View style={styles.root}>
-      <View style={[styles.header, dense && styles.headerDense]}>
-        <View style={styles.headerLeft}>
-          {compact ? null : <Text style={styles.title}>TIMELINE</Text>}
-          <Text style={styles.meta}>
-            {clips.length} {clips.length === 1 ? 'clip' : 'clips'} · {formatDuration(outputDuration)}
-          </Text>
-        </View>
-        <View style={styles.tools}>
-          <Tool icon="cut-outline" label="Split" onPress={onSplit} />
-          <Tool
-            icon="trash-outline"
-            label="Delete"
-            onPress={onDelete}
-            disabled={clips.length <= 1}
-          />
-          <Tool icon="refresh-outline" label="Reset" onPress={onReset} />
-        </View>
-      </View>
-
       <View
-        style={[styles.railWrap, { height: rulerHeight + railHeight + (dense ? 2 : 6) }]}
+        style={[styles.railWrap, { height: rulerHeight + railHeight }]}
         onLayout={(event) => {
           const next = event.nativeEvent.layout.width;
           widthRef.current = next;
           setWidth(next);
         }}
       >
-        <View style={[styles.ruler, { height: rulerHeight }]}>
-          {ticks.map((tick) => (
-            <View key={tick} style={[styles.tick, { left: timeToX(tick) - 20 }]}>
-              <Text style={styles.tickLabel}>{formatDuration(tick)}</Text>
-            </View>
-          ))}
+        <View style={[styles.ruler, { height: rulerHeight }]} pointerEvents="none">
+          {width > 0
+            ? ticks.list.map((tick) => (
+                <React.Fragment key={tick}>
+                  <View style={[styles.tick, { left: timeToX(tick) - 20 }]}>
+                    <Text style={styles.tickLabel}>{mmss(tick)}</Text>
+                  </View>
+                  {tick + ticks.step / 2 < duration ? (
+                    <View
+                      style={[styles.tickDot, { left: timeToX(tick + ticks.step / 2) - 1.5 }]}
+                    />
+                  ) : null}
+                </React.Fragment>
+              ))
+            : null}
         </View>
 
         <View style={[styles.rail, { height: railHeight }]}>
@@ -281,40 +277,87 @@ export default function Timeline({
             );
           })}
 
-          <View style={StyleSheet.absoluteFill} {...scrubResponder.panHandlers} />
+        </View>
 
-          <View
-            pointerEvents="none"
-            style={[styles.playhead, { left: timeToX(playhead) - 1 }]}
-          >
-            <View style={styles.playheadKnob} />
-          </View>
+        {/* Scrub surface spans the ruler and the strip. */}
+        <View
+          style={StyleSheet.absoluteFill}
+          accessibilityRole="adjustable"
+          accessibilityLabel="Timeline scrubber"
+          accessibilityValue={{ text: timecode(playhead) }}
+          {...scrubResponder.panHandlers}
+        />
+
+        <View
+          pointerEvents="none"
+          style={[styles.playhead, { left: timeToX(playhead) - 1 }]}
+        >
+          <View style={styles.playheadKnob} />
+        </View>
+        {drag ? (
+          // Frame-accurate readout only while a trim handle is held.
           <View
             pointerEvents="none"
             style={[
               styles.playheadBubble,
-              { left: clamp(timeToX(playhead) - 28, 0, Math.max(0, width - 58)) },
+              {
+                top: rulerHeight + 4,
+                left: clamp(timeToX(playhead) - 28, 0, Math.max(0, width - 58)),
+              },
             ]}
           >
             <Text style={styles.playheadText}>{timecode(playhead)}</Text>
           </View>
+        ) : null}
 
-          <View
-            style={[styles.handle, { left: timeToX(shown[0].start) - 10 }]}
-            {...startResponder.panHandlers}
-          >
-            <View style={styles.handleGrip} />
-          </View>
-          <View
-            style={[
-              styles.handle,
-              { left: timeToX(shown[shown.length - 1].end) - 10 },
-            ]}
-            {...endResponder.panHandlers}
-          >
+        <View
+          style={[
+            styles.handle,
+            { top: rulerHeight - 3, left: timeToX(shown[0].start) - HANDLE_W / 2 },
+          ]}
+          accessibilityLabel="Trim start"
+          {...startResponder.panHandlers}
+        >
+          <View style={styles.handleBar}>
             <View style={styles.handleGrip} />
           </View>
         </View>
+        <View
+          style={[
+            styles.handle,
+            {
+              top: rulerHeight - 3,
+              left: timeToX(shown[shown.length - 1].end) - HANDLE_W / 2,
+            },
+          ]}
+          accessibilityLabel="Trim end"
+          {...endResponder.panHandlers}
+        >
+          <View style={styles.handleBar}>
+            <View style={styles.handleGrip} />
+          </View>
+        </View>
+
+        {onAdd ? (
+          <Pressable
+            onPress={onAdd}
+            style={({ pressed }) => [
+              styles.add,
+              { top: rulerHeight + (railHeight - 44) / 2 },
+              addDisabled ? styles.addDisabled : styles.addEnabled,
+              pressed && !addDisabled && styles.addPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={addDisabled ? 'Add clips, not in this build' : 'Add clips'}
+            accessibilityState={{ disabled: addDisabled }}
+          >
+            <Ionicons
+              name="add"
+              size={26}
+              color={addDisabled ? colors.faint : colors.onAccent}
+            />
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -322,62 +365,10 @@ export default function Timeline({
 
 const styles = StyleSheet.create({
   root: {
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.lineSoft,
-    paddingBottom: 10,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 6,
-  },
-  headerDense: {
-    paddingTop: 6,
-    paddingBottom: 4,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 10,
-  },
-  title: {
-    color: colors.faint,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.7,
-  },
-  meta: {
-    color: colors.muted,
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
-  },
-  tools: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  tool: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.surface2,
-  },
-  toolLabel: {
-    color: colors.text,
-    fontSize: 11,
-    fontWeight: '600',
+    flex: 1,
   },
   railWrap: {
-    height: RULER_H + RAIL_H + 6,
-    marginTop: 2,
+    height: RULER_H + RAIL_H,
   },
   ruler: {
     height: RULER_H,
@@ -390,49 +381,51 @@ const styles = StyleSheet.create({
   },
   tickLabel: {
     color: colors.faint,
-    fontSize: 9,
+    fontSize: 10,
     fontVariant: ['tabular-nums'],
+    marginTop: 3,
+  },
+  tickDot: {
+    position: 'absolute',
+    top: 9,
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: colors.faint,
   },
   rail: {
     height: RAIL_H,
-    marginHorizontal: 0,
-    backgroundColor: '#0A0C0F',
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: colors.lineSoft,
     overflow: 'hidden',
   },
   thumb: {
     position: 'absolute',
-    top: 6,
-    borderRadius: 4,
-    opacity: 0.42,
+    top: 4,
+    opacity: 0.85,
   },
   clip: {
     position: 'absolute',
     top: 4,
     bottom: 4,
-    borderRadius: 7,
+    borderRadius: radii.sm,
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.22)',
-    backgroundColor: 'rgba(255,158,61,0.05)',
     padding: 5,
   },
   clipSelected: {
+    borderWidth: 2,
     borderColor: colors.accent,
-    backgroundColor: 'rgba(255,158,61,0.11)',
   },
   clipTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
   clipIndex: {
-    color: colors.muted,
+    color: colors.text,
     fontSize: 10,
     fontWeight: '800',
   },
   clipDuration: {
-    color: colors.faint,
+    color: colors.text,
     fontSize: 9,
     fontVariant: ['tabular-nums'],
   },
@@ -469,7 +462,6 @@ const styles = StyleSheet.create({
   },
   playheadBubble: {
     position: 'absolute',
-    top: 12,
     width: 56,
     alignItems: 'center',
     paddingVertical: 2,
@@ -484,10 +476,14 @@ const styles = StyleSheet.create({
   },
   handle: {
     position: 'absolute',
-    top: -3,
     bottom: -3,
-    width: 20,
-    borderRadius: 7,
+    width: HANDLE_W,
+    alignItems: 'center',
+  },
+  handleBar: {
+    flex: 1,
+    width: 14,
+    borderRadius: 6,
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
@@ -499,5 +495,26 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 1,
     backgroundColor: 'rgba(20,10,2,0.55)',
+  },
+  add: {
+    position: 'absolute',
+    right: 6,
+    width: 44,
+    height: 44,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addEnabled: {
+    backgroundColor: colors.accent,
+  },
+  addDisabled: {
+    backgroundColor: colors.surface3,
+    borderWidth: 1,
+    borderColor: colors.line,
+    opacity: disabledOpacity,
+  },
+  addPressed: {
+    opacity: 0.8,
   },
 });
